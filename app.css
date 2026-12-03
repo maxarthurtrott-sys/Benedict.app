@@ -282,3 +282,40 @@ main { flex: 1; padding: 18px 20px calc(env(safe-area-inset-bottom, 0px) + 30px)
   width: 100%;
 }
 .saved-note { display: block; text-align: center; margin-top: 10px; color: #8FA88C; font-size: 13px; }
+
+.assistant-card {
+  margin: 16px 0;
+  padding: 14px;
+  border: 1px solid #435064;
+  border-radius: 12px;
+}
+.assistant-card .section-label { margin-top: 0; }
+.assistant-button {
+  background: #b08a52;
+  border: 0;
+  border-radius: 8px;
+  color: #1b2430;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+  padding: 8px 12px;
+}
+.assistant-fields {
+  align-items: end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.assistant-fields.hidden { display: none; }
+.assistant-fields label { display: grid; gap: 4px; }
+.assistant-fields input {
+  background: #1b2430;
+  border: 1px solid #657185;
+  border-radius: 6px;
+  color: #e6e9ee;
+  max-width: 100%;
+  padding: 6px;
+}
+.assistant-item { border-top: 1px solid #435064; margin-top: 12px; padding-top: 10px; }
+.assistant-item button { margin: 4px 8px 0 0; }
