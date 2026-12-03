@@ -1,3 +1,5 @@
+import { askBenedict, planDay, reminderCalendar } from "./planner.js";
+import { shippingOrders } from "./olven.js";
 import { parseICS } from "./ics-parser.js";
 
 const OUTDOOR_KEYWORDS = ["mow", "mowing", "lawn", "garden", "wash car", "bike ride", "hike"];
@@ -173,11 +175,7 @@ async function fetchCalendar(settings) {
       return [];
     }
     const text = await res.text();
-    const events = parseICS(text);
-    if (!events.length) {
-      calendarError = "The link loaded, but no events were found in it — check it's the right calendar's ICS link.";
-    }
-    return events;
+    return parseICS(text);
   } catch (e) {
     console.error(e);
     calendarError = "Couldn't reach the calendar link — your browser likely blocked it (CORS). Try turning on \"route through a public CORS proxy\" in Settings.";
@@ -195,7 +193,7 @@ async function fetchStocks(settings) {
       if (!res.ok) continue;
       const data = await res.json();
       if (data && typeof data.c === "number" && data.c > 0) {
-        results.push({ symbol: sym, price: data.c, changePercent: data.dp });
+        results.push({ symbol: sym, price: data.c, changePercent: Number.isFinite(data.dp) ? data.dp : 0 });
       }
     } catch (e) {
       console.error(e);
@@ -274,7 +272,7 @@ function buildBriefing(events, rainSlot, weatherJson, stocks, news) {
   const upcoming = events.filter((e) => e.start > new Date());
   const next = upcoming[0];
   if (next) lines.push(`Next up: ${next.title} at ${formatTime(next.start)}.`);
-  else if (!events.length && !calendarError) lines.push("Nothing left on the calendar for today.");
+  else if (!events.length && getSettings().icsUrl && !calendarError) lines.push("Nothing left on the calendar for today.");
 
   if (rainSlot) {
     lines.push(`Rain's expected around ${formatTime(new Date(rainSlot.dt * 1000))} — grab an umbrella.`);
@@ -339,13 +337,14 @@ function renderTasks() {
   active.forEach((t) => {
     const row = document.createElement("div");
     row.className = "task-item";
-    row.innerHTML = `<span class="task-check"></span><span>${escapeHtml(t.text)}</span>`;
+    row.innerHTML = `<span class="task-check"></span><span>${escapeHtml(t.text)}${t.due ? ` · due ${escapeHtml(t.due)}` : ""}${t.plannedAt ? ` · planned ${escapeHtml(new Date(t.plannedAt).toLocaleString())}` : ""}</span>`;
     row.addEventListener("click", () => {
       const all = getTasks();
       const target = all.find((x) => x.id === t.id);
       if (target) target.done = true;
       setTasks(all);
       renderTasks();
+      if (planOpened) renderDayPlan();
     });
     els.taskList.appendChild(row);
   });
@@ -356,19 +355,31 @@ els.taskInput.addEventListener("keydown", (e) => { if (e.key === "Enter") addTas
 function addTask() {
   const text = els.taskInput.value.trim();
   if (!text) return;
-  const tasks = getTasks();
-  tasks.push({ id: Date.now().toString() + Math.random().toString(36).slice(2, 6), text, done: false });
-  setTasks(tasks);
+  savePlannedTask({ text });
   els.taskInput.value = "";
-  renderTasks();
 }
 
-function renderNewsPlaceholder(settings) {
+function renderNews(settings, news = []) {
   els.newsList.innerHTML = "";
+  for (const article of news) {
+    const row = document.createElement("p");
+    const link = document.createElement("a");
+    try {
+      const url = new URL(article.url);
+      if (url.protocol !== "https:" && url.protocol !== "http:") continue;
+      link.href = url.href;
+    } catch { continue; }
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = article.title;
+    row.append(link, article.source ? ` · ${article.source}` : "");
+    els.newsList.append(row);
+  }
+  if (els.newsList.children.length) return;
   const note = document.createElement("div");
   note.className = "empty-state";
   note.textContent = settings.newsTopics
-    ? "News source not connected yet — topics saved, ready to plug in a feed."
+    ? settings.newsApiKey ? "No stories loaded for these topics." : "Add a news API key in Settings."
     : "No topics set yet. Add some in Settings.";
   els.newsList.appendChild(note);
 }
@@ -661,9 +672,10 @@ async function loadAndRender() {
   els.setupNotice.classList.toggle("hidden", !missingSetup);
 
   renderTasks();
-  renderNewsPlaceholder(settings);
+  renderNews(settings);
   renderLife();
 
+  const extraSources = Promise.all([fetchStocks(settings), fetchNews(settings)]);
   const [weatherJson, events] = await Promise.all([
     fetchWeather(settings),
     fetchCalendar(settings),
@@ -674,11 +686,16 @@ async function loadAndRender() {
     els.weatherTemp.textContent = `${Math.round(weatherJson.list[0].main.temp)}°C now`;
   }
   const rainSlot = willRainToday(weatherJson);
+  plannerContext = { events, calendarReady: Boolean(settings.icsUrl && !calendarError), rain: rainSlot ? new Date(rainSlot.dt * 1000) : null };
+  if (planOpened) renderDayPlan();
   if (rainSlot) els.weatherNote.textContent = `Rain near ${formatTime(new Date(rainSlot.dt * 1000))}`;
 
-  const briefingText = missingSetup
-    ? "Add your weather key and calendar link in Settings to get a real briefing."
-    : buildBriefing(events, rainSlot, weatherJson);
+  const [stocks, news] = await extraSources;
+  syncStockTrackers(stocks);
+  if (stocks.length) renderLife();
+  renderNews(settings, news);
+  const briefingText = buildBriefing(events, rainSlot, weatherJson, stocks, news)
+    || "Add a calendar or weather source in Settings to get a briefing.";
   els.briefText.textContent = briefingText;
 
   const todayEmptyMsg = settings.icsUrl ? (calendarError || "Nothing on the calendar right now.") : "Nothing on the calendar right now.";
@@ -692,10 +709,132 @@ async function loadAndRender() {
   if (settings.autoSpeak && !missingSetup) speak(buildSpokenReport(briefingText, getTasks()), settings);
 }
 
+let plannerContext = { events: [], calendarReady: false, rain: null };
+let planOpened = false;
+let draftTask = null;
+const askForm = document.getElementById("askForm");
+const askReply = document.getElementById("askReply");
+const speakReply = document.getElementById("speakReply");
+const taskDraft = document.getElementById("taskDraft");
+const dayPlan = document.getElementById("dayPlan");
+const shippingReminder = document.getElementById("shippingReminder");
+const morningReminder = document.getElementById("morningReminder");
+const morningTimeKey = "benedict_morning_time";
+morningReminder.elements.time.value = localStorage.getItem(morningTimeKey) || "08:00";
+
+function savePlannedTask(task) {
+  const tasks = getTasks();
+  const existing = tasks.find((item) => task.id ? item.id === task.id : task.source && item.source === task.source);
+  if (existing) Object.assign(existing, task);
+  else tasks.push({ done: false, ...task, id: crypto.randomUUID() });
+  setTasks(tasks);
+  renderTasks();
+  if (planOpened) renderDayPlan();
+}
+
+function makeAction(label, action) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "assistant-button";
+  button.textContent = label;
+  button.addEventListener("click", action);
+  return button;
+}
+
+function downloadReminder(title, start, repeat = false, details) {
+  const url = URL.createObjectURL(new Blob([reminderCalendar(title, start, repeat, details)], { type: "text/calendar" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "benedict-reminder.ics";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
+function renderDayPlan() {
+  const shipments = shippingOrders().filter((item) => item.left <= 86_400_000);
+  const suggestions = planDay({ ...plannerContext, tasks: getTasks(), shipments });
+  dayPlan.replaceChildren();
+  if (!plannerContext.calendarReady || !suggestions.length) {
+    const note = document.createElement("p");
+    note.textContent = !plannerContext.calendarReady ? "Connect your calendar to see available times." : "No new suggestions for today.";
+    dayPlan.append(note);
+  }
+  for (const { start, reason, ...task } of suggestions) {
+    const row = document.createElement("div");
+    row.className = "assistant-item";
+    const title = document.createElement("strong");
+    title.textContent = task.text;
+    const time = document.createElement("p");
+    time.textContent = start ? `${formatTime(start)} · ${task.minutes} min. ${reason}` : reason;
+    row.append(title, time);
+    if (start || !task.id) {
+      row.append(makeAction(task.id ? "Save time" : "Add task", () =>
+        savePlannedTask({ ...task, plannedAt: start?.toISOString() || "" })));
+    }
+    if (start) row.append(makeAction("Add reminder", () => downloadReminder(task.text, start)));
+    dayPlan.append(row);
+  }
+}
+
+function renderShippingReminder() {
+  shippingReminder.replaceChildren();
+  const order = shippingOrders().find((item) => item.left <= 86_400_000);
+  if (!order) return;
+  const title = `Ship Vinted order: ${order.title}`;
+  shippingReminder.append(makeAction(title, () => {
+    const wait = Math.max(60_000, order.left - 60 * 60_000);
+    downloadReminder(title, new Date(Date.now() + wait));
+  }));
+}
+
+document.getElementById("planDay").addEventListener("click", () => {
+  planOpened = true;
+  renderDayPlan();
+});
+askForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const reply = askBenedict(document.getElementById("askInput").value, plannerContext);
+  askReply.textContent = reply.message;
+  speakReply.classList.toggle("hidden", !("speechSynthesis" in window));
+  draftTask = reply.task || null;
+  taskDraft.classList.toggle("hidden", !draftTask);
+  if (!draftTask) return;
+  taskDraft.reset();
+  taskDraft.elements.text.value = draftTask.text;
+  taskDraft.elements.due.value = draftTask.due;
+  taskDraft.elements.text.focus();
+});
+speakReply.addEventListener("click", () => speak(askReply.textContent, getSettings()));
+taskDraft.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const data = new FormData(taskDraft);
+  const text = data.get("text").trim();
+  if (!draftTask || !text) return;
+  savePlannedTask({ text, due: data.get("due"), minutes: Number(data.get("minutes")) });
+  askReply.textContent = `Saved “${text}”.`;
+  draftTask = null;
+  taskDraft.classList.add("hidden");
+});
+morningReminder.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const time = morningReminder.elements.time.value;
+  localStorage.setItem(morningTimeKey, time);
+  const [hours, minutes] = time.split(":").map(Number);
+  const first = new Date();
+  first.setHours(hours, minutes, 0, 0);
+  if (+first <= Date.now()) first.setDate(first.getDate() + 1);
+  downloadReminder("Benedict morning briefing", first, true, "Open Benedict and tap Plan my day.");
+});
+document.addEventListener("olvenchange", () => {
+  renderShippingReminder();
+  if (planOpened) renderDayPlan();
+});
+renderShippingReminder();
+
 loadAndRender();
 
 /* ---------- backup, persistence, updates ---------- */
-const BACKUP_KEYS = [STORAGE_KEY, TASKS_KEY, TRACKERS_KEY, "benedict_olven_config", "benedict_olven_local"];
+const BACKUP_KEYS = [STORAGE_KEY, TASKS_KEY, TRACKERS_KEY, morningTimeKey, "benedict_olven_config", "benedict_olven_local"];
 navigator.storage?.persist?.(); // ask the browser not to evict our data
 const backupNote = document.getElementById("backupNote");
 function showBackupNote() {

@@ -44,8 +44,40 @@
           </div>
         </div>
 
+        <section class="assistant-card" aria-labelledby="assistantTitle">
+          <h2 class="section-label" id="assistantTitle">Ask Benedict</h2>
+          <form class="add-row" id="askForm">
+            <input id="askInput" aria-label="Ask Benedict" placeholder="What’s next? Find 30 minutes free…" required />
+            <button type="submit" class="assistant-button">Ask</button>
+          </form>
+          <p id="askReply" aria-live="polite"></p>
+          <button type="button" class="assistant-button hidden" id="speakReply">Read aloud</button>
+          <form id="taskDraft" class="assistant-fields hidden">
+            <label>Task <input name="text" required /></label>
+            <label>Due <input name="due" type="date" /></label>
+            <label>Minutes <input name="minutes" type="number" min="1" max="480" value="25" required /></label>
+            <button class="assistant-button" type="submit">Save task</button>
+          </form>
+        </section>
+
+        <section class="assistant-card" aria-labelledby="planTitle">
+          <h2 class="section-label" id="planTitle">Plan my day</h2>
+          <button type="button" class="assistant-button" id="planDay">Suggest a plan</button>
+          <div id="dayPlan" aria-live="polite"></div>
+        </section>
+
         <h2 class="section-label">Coming up</h2>
         <div id="timeline" class="timeline"></div>
+
+        <details class="assistant-card">
+          <summary>Reminders</summary>
+          <form id="morningReminder" class="assistant-fields">
+            <label>Daily briefing <input type="time" name="time" value="08:00" required /></label>
+            <button class="assistant-button" type="submit">Add to calendar</button>
+          </form>
+          <div id="shippingReminder"></div>
+          <p class="hint">Open the downloaded reminder in your calendar and enable its alert to receive it with Benedict closed.</p>
+        </details>
 
         <h2 class="section-label">Tasks</h2>
         <div id="taskList" class="task-list"></div>
@@ -163,6 +195,5 @@
     </div>
   </div>
   <script type="module" src="app.js"></script>
-  <script type="module" src="olven.js"></script>
 </body>
 </html>

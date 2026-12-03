@@ -1,53 +1,59 @@
-// Minimal ICS (iCalendar) parser — handles VEVENTs with DTSTART/DTEND/SUMMARY.
-// Note: does not expand RRULE recurrence; recurring events show only their
-// first stored occurrence. Good enough for "what's coming up" style views.
+import ICAL from "./vendor/ical.min.js";
 
-function unfoldLines(raw) {
-  const lines = raw.split(/\r\n|\n|\r/);
-  const out = [];
-  for (const line of lines) {
-    if ((line.startsWith(" ") || line.startsWith("\t")) && out.length) {
-      out[out.length - 1] += line.slice(1);
-    } else {
-      out.push(line);
-    }
-  }
-  return out;
-}
+export function parseICS(raw, now = new Date()) {
+  const calendar = new ICAL.Component(ICAL.parse(raw));
+  if (calendar.name !== "vcalendar") throw new Error("Expected an iCalendar feed");
+  const zones = calendar.getAllSubcomponents("vtimezone");
+  for (const zone of zones) ICAL.TimezoneService.register(zone);
+  const endOfWindow = new Date(now);
+  endOfWindow.setDate(endOfWindow.getDate() + 30);
+  const startOfWindow = new Date(now);
+  startOfWindow.setDate(startOfWindow.getDate() - 1);
 
-function parseICSDate(value) {
-  const m = value.match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?$/);
-  if (!m) return null;
-  const [, y, mo, d, h = "00", mi = "00", s = "00", z] = m;
-  const iso = `${y}-${mo}-${d}T${h}:${mi}:${s}${z ? "Z" : ""}`;
-  const date = new Date(iso);
-  return isNaN(date) ? null : date;
-}
-
-export function parseICS(raw) {
-  const lines = unfoldLines(raw);
   const events = [];
-  let cur = null;
-
-  for (const line of lines) {
-    if (line.startsWith("BEGIN:VEVENT")) {
-      cur = {};
-    } else if (line.startsWith("END:VEVENT")) {
-      if (cur && cur.start) events.push(cur);
-      cur = null;
-    } else if (cur) {
-      const idx = line.indexOf(":");
-      if (idx === -1) continue;
-      const keyPart = line.slice(0, idx).split(";")[0];
-      const val = line.slice(idx + 1);
-      if (keyPart === "SUMMARY") cur.title = val;
-      else if (keyPart === "DTSTART") cur.start = parseICSDate(val);
-      else if (keyPart === "DTEND") cur.end = parseICSDate(val);
-      else if (keyPart === "LOCATION") cur.location = val;
-    }
+  const groups = new Map();
+  for (const component of calendar.getAllSubcomponents("vevent")) {
+    if (!component.hasProperty("dtstart")) continue;
+    const event = new ICAL.Event(component);
+    const uid = event.uid || Symbol();
+    const group = groups.get(uid) || { recurring: [], overrides: [] };
+    groups.set(uid, group);
+    if (event.isRecurrenceException()) group.overrides.push(event);
+    else group.recurring.push(event);
   }
 
-  return events
-    .filter((e) => e.start)
-    .sort((a, b) => a.start - b.start);
+  function add(event, startDate, endDate) {
+    if (event.component.getFirstPropertyValue("status") === "CANCELLED") return;
+    const start = startDate.toJSDate();
+    const end = endDate.toJSDate();
+    if (start >= endOfWindow || (end < startOfWindow && start < startOfWindow)) return;
+    events.push({ title: event.summary, location: event.location, start, end });
+  }
+
+  try {
+    for (const group of groups.values()) {
+      if (!group.recurring.length) {
+        for (const event of group.overrides) add(event, event.startDate, event.endDate);
+      }
+      for (const event of group.recurring) {
+        if (!event.isRecurring()) {
+          add(event, event.startDate, event.endDate);
+          continue;
+        }
+        for (const override of group.overrides) event.relateException(override);
+        const iterator = event.iterator();
+        let occurrence;
+        // Bound expansion for malformed or unusually dense feeds.
+        for (let count = 0; count < 50_000 && (occurrence = iterator.next()); count++) {
+          if (occurrence.toJSDate() >= endOfWindow) break;
+          const detail = event.getOccurrenceDetails(occurrence);
+          add(detail.item, detail.startDate, detail.endDate);
+        }
+      }
+    }
+  } finally {
+    for (const zone of zones) ICAL.TimezoneService.remove(zone.getFirstPropertyValue("tzid"));
+  }
+
+  return events.sort((a, b) => a.start - b.start);
 }

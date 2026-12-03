@@ -1,6 +1,6 @@
 // Network-first for app files, so updates arrive by themselves (no more clearing cache).
-const CACHE = "benedict-v3";
-const SHELL = ["./", "./index.html", "./app.css", "./app.js", "./ics-parser.js", "./olven.js", "./manifest.json", "./icon180.png", "./icon192.png", "./icon512.png"];
+const CACHE = "benedict-v4";
+const SHELL = ["./", "./index.html", "./app.css", "./app.js", "./ics-parser.js", "./planner.js", "./vendor/ical.min.js", "./olven.js", "./manifest.json", "./icon180.png", "./icon192.png", "./icon512.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => Promise.allSettled(SHELL.map((u) => c.add(u)))).then(() => self.skipWaiting()));
