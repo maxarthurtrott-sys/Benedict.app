@@ -341,3 +341,16 @@ main { flex: 1; padding: 18px 20px calc(env(safe-area-inset-bottom, 0px) + 30px)
 @media (min-width: 640px) {
   .dashboard-agenda { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+.tabs { overflow-x: auto; }
+.tab { flex-shrink: 0; }
+#stockHoldings {
+  width: 100%;
+  resize: vertical;
+  background: #1e2733;
+  color: #f3eee4;
+  border: 1px solid #435064;
+  border-radius: 8px;
+  padding: 10px;
+}
+#portfolio { margin-bottom: 16px; }

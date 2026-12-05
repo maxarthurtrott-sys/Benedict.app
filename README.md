@@ -21,3 +21,9 @@ The existing [Benedict update download](benedict-update.zip) includes `olven-app
 5. The Today screen will offer a shipping reminder when a synced order is due within 24 hours. If you want server-triggered shipping nudges, the existing Apps Script also supports an optional `NTFY_TOPIC`. Configure a private topic you control and subscribe to it on your phone. The script sends item titles to the configured notification service.
 
 The calendar parser uses the bundled ICAL.js 2.2.1 library under the [Mozilla Public License](vendor/ical.LICENSE). Its [source is available upstream](https://github.com/kewisch/ical.js/tree/v2.2.1).
+
+## News, stocks, and app updates
+
+- The News tab uses Hacker News through its free Algolia API. It focuses on technology and science. Leave topics blank for the front page or enter up to six topics for recent results.
+- In **Stocks → Edit stock settings**, add your Finnhub key and enter one position per line, such as `AAPL, 2.5, 180`. Use shares and average cost per share in USD. The portfolio and briefing use available quotes to estimate unrealized gain or loss. Positions with unavailable quotes are excluded from totals.
+- After an update is deployed, reopen Benedict online. If a new version activates while Benedict is open, use **Reload app** when you're ready. Updates keep your saved data as long as you use the same site address. When publishing a new release, bump the cache version in `service-worker.js` so installed apps detect the release.

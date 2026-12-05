@@ -24,9 +24,11 @@
       <button class="tab" data-tab="calendar">Calendar</button>
       <button class="tab" data-tab="news">News</button>
       <button class="tab" data-tab="fitness">Fitness</button>
+      <button class="tab" data-tab="stocks">Stocks</button>
     </nav>
 
     <main>
+      <p class="notice hidden" id="updateNotice">Benedict has an update. <button class="assistant-button" id="refreshApp" type="button">Reload app</button></p>
       <section id="tab-today" class="panel active">
         <div id="setupNotice" class="notice hidden">
           Add your weather API key and calendar link in
@@ -100,8 +102,14 @@
       </section>
 
       <section id="tab-news" class="panel">
-        <p class="hint">Add topics you follow in Settings to personalize this feed.</p>
+        <p class="hint">Free technology and science news from Hacker News. Add topics in Settings to personalize it.</p>
         <div id="newsList" class="news-list"></div>
+      </section>
+
+      <section id="tab-stocks" class="panel">
+        <h2 class="section-label">My stocks</h2>
+        <div id="portfolio" aria-live="polite"></div>
+        <button id="stockSettings" class="assistant-button" type="button">Edit stock settings</button>
       </section>
 
       <section id="tab-fitness" class="panel">
@@ -155,22 +163,24 @@
           <input id="rate" type="range" min="0.7" max="1.4" step="0.05" />
         </section>
 
-        <section>
+        <section id="stockSettingsSection">
           <h2>Stocks</h2>
           <label>Finnhub API key (free, no card)</label>
           <input id="stocksApiKey" type="text" placeholder="e.g. cn8x9..." />
-          <label>Tickers, comma-separated</label>
+          <label for="stockSymbols">Watchlist tickers, comma-separated</label>
           <input id="stockSymbols" type="text" placeholder="e.g. AAPL, TSLA, NVDA" />
-          <p class="hint">Get a free key at finnhub.io → Sign up → Dashboard → API key.</p>
+          <label for="stockHoldings">Holdings, one per line</label>
+          <textarea id="stockHoldings" rows="4" placeholder="AAPL, 2.5, 180.00" aria-describedby="holdingsHint holdingsError"></textarea>
+          <p class="hint" id="holdingsHint">Enter ticker, shares, and average cost per share in USD. Use US-listed symbols supported by your Finnhub plan.</p>
+          <p class="error-state hidden" id="holdingsError" role="alert"></p>
+          <p class="hint"><a href="https://finnhub.io/register" target="_blank" rel="noopener noreferrer">Get a Finnhub API key</a> for stock quotes.</p>
         </section>
 
         <section>
           <h2>News</h2>
-          <label>GNews API key</label>
-          <input id="newsApiKey" type="text" placeholder="e.g. 93f1..." />
           <label>Comma-separated topics you follow</label>
-          <input id="newsTopics" type="text" placeholder="e.g. AI, 3D printing, Pardubice" />
-          <p class="hint"><a href="https://gnews.io/register" target="_blank" rel="noopener noreferrer">Sign up for a GNews API key</a>, then copy it from your GNews dashboard.</p>
+          <input id="newsTopics" type="text" placeholder="e.g. AI, 3D printing, astronomy" />
+          <p class="hint">Hacker News is free and needs no account or API key. Leave topics blank to see its front page.</p>
         </section>
 
         <section>

@@ -44,7 +44,7 @@ const els = {
   detailHistory: document.getElementById("detailHistory"),
 };
 
-const settingsFields = ["weatherKey", "cityName", "icsUrl", "newsTopics", "stocksApiKey", "stockSymbols", "newsApiKey"];
+const settingsFields = ["weatherKey", "cityName", "icsUrl", "newsTopics", "stocksApiKey", "stockSymbols", "stockHoldings"];
 
 /* ---------- storage ---------- */
 function getSettings() {
@@ -59,7 +59,7 @@ function defaultSettings() {
   return {
     weatherKey: "", cityName: "", icsUrl: "", newsTopics: "",
     autoSpeak: false, voiceName: "", rate: 1, useProxy: false,
-    stocksApiKey: "", stockSymbols: "", newsApiKey: "",
+    stocksApiKey: "", stockSymbols: "", stockHoldings: "",
   };
 }
 function saveSettings(values) {
@@ -102,6 +102,7 @@ function openSettings() {
   document.getElementById("autoSpeak").checked = !!s.autoSpeak;
   document.getElementById("useProxy").checked = !!s.useProxy;
   document.getElementById("rate").value = s.rate || 1;
+  document.getElementById("holdingsError").classList.add("hidden");
   populateVoices(s.voiceName);
   els.settingsOverlay.classList.remove("hidden");
 }
@@ -144,6 +145,17 @@ els.saveBtn.addEventListener("click", () => {
   values.useProxy = document.getElementById("useProxy").checked;
   values.voiceName = document.getElementById("voiceSelect").value || "";
   values.rate = parseFloat(document.getElementById("rate").value) || 1;
+  const holdingsError = document.getElementById("holdingsError");
+  try {
+    readHoldings(values.stockHoldings);
+  } catch (error) {
+    holdingsError.textContent = error.message;
+    holdingsError.classList.remove("hidden");
+    document.getElementById("stockHoldings").focus();
+    return;
+  }
+  holdingsError.classList.add("hidden");
+  delete values.newsApiKey;
   saveSettings(values);
   els.savedNote.classList.remove("hidden");
   setTimeout(() => els.savedNote.classList.add("hidden"), 1500);
@@ -183,17 +195,42 @@ async function fetchCalendar(settings) {
   }
 }
 
-async function fetchStocks(settings) {
-  if (!settings.stocksApiKey || !settings.stockSymbols) return [];
-  const symbols = settings.stockSymbols.split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
+function readHoldings(text) {
+  const holdings = new Map();
+  for (const [index, raw] of String(text || "").split(/\r?\n/).entries()) {
+    if (!raw.trim()) continue;
+    const [ticker, shares, cost, ...extra] = raw.split(",").map((part) => part.trim());
+    const symbol = ticker.toUpperCase();
+    const quantity = Number(shares);
+    const averageCost = Number(cost);
+    if (!/^[A-Z][A-Z0-9.-]{0,14}$/.test(symbol) || !shares || !cost || extra.length
+      || !Number.isFinite(quantity) || quantity <= 0 || !Number.isFinite(averageCost)
+      || averageCost < 0 || !Number.isFinite(quantity * averageCost)) {
+      throw new Error(`Line ${index + 1} needs a ticker, positive share count, and average cost of zero or more.`);
+    }
+    if (holdings.has(symbol)) throw new Error(`Enter one combined position for ${symbol}.`);
+    holdings.set(symbol, { symbol, quantity, averageCost });
+  }
+  return holdings;
+}
+
+const dollars = new Intl.NumberFormat(undefined, { style: "currency", currency: "USD" });
+const signedDollars = new Intl.NumberFormat(undefined, { style: "currency", currency: "USD", signDisplay: "exceptZero" });
+
+async function fetchStocks(settings, holdings) {
+  if (!settings.stocksApiKey) return [];
+  const watchlist = settings.stockSymbols.split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
+  const symbols = new Set([...holdings.keys(), ...watchlist]);
   const results = [];
-  for (const sym of symbols) {
+  for (const symbol of symbols) {
     try {
-      const res = await fetch(`https://finnhub.io/api/v1/quote?symbol=${encodeURIComponent(sym)}&token=${settings.stocksApiKey}`);
+      const url = new URL("https://finnhub.io/api/v1/quote");
+      url.search = new URLSearchParams({ symbol, token: settings.stocksApiKey });
+      const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
       if (!res.ok) continue;
       const data = await res.json();
-      if (data && typeof data.c === "number" && data.c > 0) {
-        results.push({ symbol: sym, price: data.c, changePercent: Number.isFinite(data.dp) ? data.dp : 0 });
+      if (Number.isFinite(data.c) && data.c > 0) {
+        results.push({ symbol, price: data.c, changePercent: Number.isFinite(data.dp) ? data.dp : 0 });
       }
     } catch (e) {
       console.error(e);
@@ -201,6 +238,53 @@ async function fetchStocks(settings) {
   }
   return results;
 }
+
+function portfolioSummary(holdings, stocks) {
+  const prices = new Map(stocks.map((stock) => [stock.symbol, stock.price]));
+  const positions = Array.from(holdings.values(), (holding) => {
+    const price = prices.get(holding.symbol);
+    return {
+      ...holding, price,
+      gain: price === undefined ? undefined : (price - holding.averageCost) * holding.quantity,
+      value: price === undefined ? undefined : price * holding.quantity,
+    };
+  });
+  const quoted = positions.filter((position) => position.price !== undefined);
+  const gain = quoted.reduce((total, position) => total + position.gain, 0);
+  const value = quoted.reduce((total, position) => total + position.value, 0);
+  return { positions, quoted, gain, value };
+}
+
+function renderPortfolio(portfolio, hasKey) {
+  const panel = document.getElementById("portfolio");
+  panel.replaceChildren();
+  if (!portfolio.positions.length) {
+    panel.textContent = "Add your holdings to see their value and unrealized gains.";
+    return;
+  }
+  const summary = document.createElement("p");
+  summary.textContent = !hasKey ? "Add a Finnhub API key to see quotes." : portfolio.quoted.length
+    ? `${dollars.format(portfolio.value)} value · ${signedDollars.format(portfolio.gain)} unrealized gain/loss`
+      + (portfolio.positions.length !== portfolio.quoted.length ? " (positions with quotes only)" : "")
+    : "Quotes are currently unavailable.";
+  panel.append(summary);
+  for (const { symbol, quantity, averageCost, price, gain } of portfolio.positions) {
+    const row = document.createElement("p");
+    row.className = "assistant-item";
+    row.textContent = `${symbol} · ${quantity} shares at ${dollars.format(averageCost)} average cost · `
+      + (price === undefined ? "Quote unavailable" : `${dollars.format(price)} per share · ${signedDollars.format(gain)} unrealized`);
+    panel.append(row);
+  }
+  const note = document.createElement("p");
+  note.className = "hint";
+  note.textContent = "USD estimates based on the latest available quotes, before fees and taxes.";
+  panel.append(note);
+}
+
+document.getElementById("stockSettings").addEventListener("click", () => {
+  openSettings();
+  document.getElementById("stockHoldings").focus();
+});
 
 function syncStockTrackers(stocks) {
   if (!stocks.length) return;
@@ -221,21 +305,33 @@ function syncStockTrackers(stocks) {
 }
 
 async function fetchNews(settings) {
-  if (!settings.newsApiKey || !settings.newsTopics) return [];
-  const query = settings.newsTopics.split(",").map((t) => t.trim()).filter(Boolean).join(" OR ");
-  if (!query) return [];
+  const topics = settings.newsTopics.split(",").map((topic) => topic.trim()).filter(Boolean).slice(0, 6);
   try {
-    const res = await fetch(`https://gnews.io/api/v4/search?q=${encodeURIComponent(query)}&lang=en&max=6&apikey=${settings.newsApiKey}`);
-    if (!res.ok) return [];
-    const data = await res.json();
-    return (data.articles || []).map((a) => ({
-      title: a.title,
-      source: a.source?.name || "",
-      url: a.url,
+    const searches = topics.length ? topics : [""];
+    const feeds = await Promise.allSettled(searches.map(async (topic) => {
+      const url = new URL("https://hn.algolia.com/api/v1/search");
+      url.search = new URLSearchParams(topic
+        ? { query: topic, tags: "story", hitsPerPage: "5" }
+        : { tags: "front_page", hitsPerPage: "6" });
+      if (topic) {
+        const weekAgo = Math.floor(Date.now() / 1000) - 7 * 86400;
+        url.searchParams.set("numericFilters", `created_at_i>${weekAgo}`);
+      }
+      const response = await fetch(url, { signal: AbortSignal.timeout(6000) });
+      if (!response.ok) throw new Error("Hacker News is unavailable");
+      return (await response.json()).hits || [];
     }));
-  } catch (e) {
-    console.error(e);
-    return [];
+    if (feeds.every((feed) => feed.status === "rejected")) return null;
+    const hits = feeds.flatMap((feed) => feed.status === "fulfilled" ? feed.value : []);
+    const unique = new Map(hits.filter((hit) => hit.title && hit.objectID).map((hit) => [hit.objectID, hit]));
+    return Array.from(unique.values()).slice(0, 6).map((hit) => ({
+      title: hit.title,
+      source: "Hacker News",
+      url: `https://news.ycombinator.com/item?id=${encodeURIComponent(hit.objectID)}`,
+    }));
+  } catch (error) {
+    console.error(error);
+    return null;
   }
 }
 
@@ -260,7 +356,7 @@ function clothingSuggestion(tempC) {
   return "Shorts-and-t-shirt weather.";
 }
 
-function buildBriefing(events, rainSlot, weatherJson, stocks, news) {
+function buildBriefing(events, rainSlot, weatherJson, stocks, news, portfolio) {
   const lines = [];
   const currentTemp = weatherJson?.list?.[0]?.main?.temp;
   if (currentTemp != null) {
@@ -293,6 +389,11 @@ function buildBriefing(events, rainSlot, weatherJson, stocks, news) {
   if (stocks && stocks.length) {
     const stockLine = stocks.map((s) => `${s.symbol} $${s.price.toFixed(2)} (${s.changePercent > 0 ? "+" : ""}${s.changePercent.toFixed(1)}%)`).join(", ");
     lines.push(`Stocks: ${stockLine}.`);
+  }
+
+  if (portfolio.quoted.length) {
+    const partial = portfolio.quoted.length < portfolio.positions.length ? " for positions with quotes" : "";
+    lines.push(`Your holdings are worth ${dollars.format(portfolio.value)}${partial}, with an unrealized gain or loss of ${signedDollars.format(portfolio.gain)}.`);
   }
 
   if (news && news.length) {
@@ -370,9 +471,9 @@ function addTask() {
   els.taskInput.value = "";
 }
 
-function renderNews(settings, news = []) {
+function renderNews(settings, news) {
   els.newsList.innerHTML = "";
-  for (const article of news) {
+  for (const article of news || []) {
     const row = document.createElement("p");
     const link = document.createElement("a");
     try {
@@ -389,9 +490,8 @@ function renderNews(settings, news = []) {
   if (els.newsList.children.length) return;
   const note = document.createElement("div");
   note.className = "empty-state";
-  note.textContent = settings.newsTopics
-    ? settings.newsApiKey ? "No stories loaded for these topics." : "Add a news API key in Settings."
-    : "No topics set yet. Add some in Settings.";
+  note.textContent = news === undefined ? "Loading headlines…" : news === null ? "Hacker News is unavailable right now."
+    : settings.newsTopics ? "No recent Hacker News stories for those topics." : "No headlines available.";
   els.newsList.appendChild(note);
 }
 
@@ -686,7 +786,10 @@ async function loadAndRender() {
   renderNews(settings);
   renderLife();
 
-  const extraSources = Promise.all([fetchStocks(settings), fetchNews(settings)]);
+  let holdings;
+  try { holdings = readHoldings(settings.stockHoldings); }
+  catch { holdings = new Map(); }
+  const extraSources = Promise.all([fetchStocks(settings, holdings), fetchNews(settings)]);
   const [weatherJson, events] = await Promise.all([
     fetchWeather(settings),
     fetchCalendar(settings),
@@ -701,14 +804,6 @@ async function loadAndRender() {
   if (planOpened) renderDayPlan();
   if (rainSlot) els.weatherNote.textContent = `Rain near ${formatTime(new Date(rainSlot.dt * 1000))}`;
 
-  const [stocks, news] = await extraSources;
-  syncStockTrackers(stocks);
-  if (stocks.length) renderLife();
-  renderNews(settings, news);
-  const briefingText = buildBriefing(events, rainSlot, weatherJson, stocks, news)
-    || "Add a calendar or weather source in Settings to get a briefing.";
-  els.briefText.textContent = briefingText;
-
   const todayEmptyMsg = settings.icsUrl ? (calendarError || "Nothing on the calendar right now.") : "Nothing on the calendar right now.";
   const calendarEmptyMsg = settings.icsUrl
     ? (calendarError || "No upcoming events found.")
@@ -716,8 +811,19 @@ async function loadAndRender() {
   renderTimeline(els.timeline, events, todayEmptyMsg, !!calendarError);
   renderTimeline(els.calendarList, events, calendarEmptyMsg, !!calendarError);
 
+  const [stocks, news] = await extraSources;
+  syncStockTrackers(stocks);
+  if (stocks.length) renderLife();
+  renderNews(settings, news);
+  const portfolio = portfolioSummary(holdings, stocks);
+  renderPortfolio(portfolio, Boolean(settings.stocksApiKey));
+  const briefingText = buildBriefing(events, rainSlot, weatherJson, stocks, news, portfolio)
+    || "Add a calendar or weather source in Settings to get a briefing.";
+  els.briefText.textContent = briefingText;
+
+
   els.speakBtn.onclick = () => speak(buildSpokenReport(briefingText, getTasks()), settings);
-  if (settings.autoSpeak && !missingSetup) speak(buildSpokenReport(briefingText, getTasks()), settings);
+  if (settings.autoSpeak && briefingText) speak(buildSpokenReport(briefingText, getTasks()), settings);
 }
 
 let plannerContext = { events: [], calendarReady: false, rain: null };
@@ -877,13 +983,24 @@ document.getElementById("importFile")?.addEventListener("change", async (e) => {
 });
 
 if ("serviceWorker" in navigator) {
-  const hadController = !!navigator.serviceWorker.controller;
-  let reloaded = false;
-  navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (!hadController || reloaded) return;
-    reloaded = true; location.reload(); // a new version took over: load it
+  const serviceWorker = navigator.serviceWorker;
+  let controller = serviceWorker.controller;
+  const notice = document.getElementById("updateNotice");
+  document.getElementById("refreshApp").addEventListener("click", () => location.reload());
+  serviceWorker.addEventListener("controllerchange", () => {
+    if (controller && serviceWorker.controller !== controller) notice.classList.remove("hidden");
+    controller = serviceWorker.controller;
   });
-  window.addEventListener("load", () => {
-    navigator.serviceWorker.register("./service-worker.js").then((r) => r.update()).catch((e) => console.error(e));
+
+  window.addEventListener("load", async () => {
+    try {
+      const registration = await serviceWorker.register("./service-worker.js", { updateViaCache: "none" });
+      const check = () => registration.update().catch(() => {});
+      check();
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) check(); });
+      window.addEventListener("online", check);
+    } catch (error) {
+      console.error(error);
+    }
   });
 }
