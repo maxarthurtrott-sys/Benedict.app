@@ -23,10 +23,12 @@
       <button class="tab active" data-tab="today">Today</button>
       <button class="tab" data-tab="calendar">Calendar</button>
       <button class="tab" data-tab="news">News</button>
-      <button class="tab" data-tab="life">Life</button>
+      <button class="tab" data-tab="fitness">Fitness</button>
+      <button class="tab" data-tab="stocks">Stocks</button>
     </nav>
 
     <main>
+      <p class="notice hidden" id="updateNotice">Benedict has an update. <button class="assistant-button" id="refreshApp" type="button">Reload app</button></p>
       <section id="tab-today" class="panel active">
         <div id="setupNotice" class="notice hidden">
           Add your weather API key and calendar link in
@@ -44,15 +46,54 @@
           </div>
         </div>
 
-        <h2 class="section-label">Coming up</h2>
-        <div id="timeline" class="timeline"></div>
+        <div class="dashboard-agenda">
+          <section aria-labelledby="dashboardEvents">
+            <h2 class="section-label" id="dashboardEvents">Upcoming events</h2>
+            <div id="timeline" class="timeline" aria-live="polite"></div>
+          </section>
 
-        <h2 class="section-label">Tasks</h2>
-        <div id="taskList" class="task-list"></div>
-        <div class="add-row">
-          <input id="taskInput" type="text" placeholder="Add a task…" />
-          <button id="addTaskBtn" class="add-btn">+</button>
+          <section aria-labelledby="dashboardTasks">
+            <h2 class="section-label" id="dashboardTasks">Open tasks</h2>
+            <div id="taskList" class="task-list" aria-live="polite"></div>
+            <div class="add-row">
+              <input id="taskInput" type="text" aria-label="New task" placeholder="Add a task…" />
+              <button id="addTaskBtn" type="button" class="add-btn" aria-label="Add task">+</button>
+            </div>
+          </section>
         </div>
+
+        <section class="assistant-card" aria-labelledby="assistantTitle">
+          <h2 class="section-label" id="assistantTitle">Ask Benedict</h2>
+          <form class="add-row" id="askForm">
+            <input id="askInput" aria-label="Ask Benedict" placeholder="What’s next? Find 30 minutes free…" required />
+            <button type="submit" class="assistant-button">Ask</button>
+          </form>
+          <p id="askReply" aria-live="polite"></p>
+          <button type="button" class="assistant-button hidden" id="speakReply">Read aloud</button>
+          <form id="taskDraft" class="assistant-fields hidden">
+            <label>Task <input name="text" required /></label>
+            <label>Due <input name="due" type="date" /></label>
+            <label>Minutes <input name="minutes" type="number" min="1" max="480" value="25" required /></label>
+            <button class="assistant-button" type="submit">Save task</button>
+          </form>
+        </section>
+
+        <section class="assistant-card" aria-labelledby="planTitle">
+          <h2 class="section-label" id="planTitle">Plan my day</h2>
+          <button type="button" class="assistant-button" id="planDay">Suggest a plan</button>
+          <div id="dayPlan" aria-live="polite"></div>
+        </section>
+
+        <details class="assistant-card">
+          <summary>Reminders</summary>
+          <form id="morningReminder" class="assistant-fields">
+            <label>Daily briefing <input type="time" name="time" value="08:00" required /></label>
+            <button class="assistant-button" type="submit">Add to calendar</button>
+          </form>
+          <div id="shippingReminder"></div>
+          <p class="hint">Open the downloaded reminder in your calendar and enable its alert to receive it with Benedict closed.</p>
+        </details>
+
       </section>
 
       <section id="tab-calendar" class="panel">
@@ -61,12 +102,18 @@
       </section>
 
       <section id="tab-news" class="panel">
-        <p class="hint">Add topics you follow in Settings to personalize this feed.</p>
+        <p class="hint">Free technology and science news from Hacker News. Add topics in Settings to personalize it.</p>
         <div id="newsList" class="news-list"></div>
       </section>
 
-      <section id="tab-life" class="panel">
-        <p class="hint">Your own trackers — weight, habits, anything. Tap a card for its full history. Never included in the daily report.</p>
+      <section id="tab-stocks" class="panel">
+        <h2 class="section-label">My stocks</h2>
+        <div id="portfolio" aria-live="polite"></div>
+        <button id="stockSettings" class="assistant-button" type="button">Edit stock settings</button>
+      </section>
+
+      <section id="tab-fitness" class="panel">
+        <p class="hint">Track workouts, activity, weight, and other habits. Tap a tracker to see its history.</p>
         <div id="trackerList" class="tracker-list"></div>
         <button id="addTrackerBtn" class="add-tracker-btn">+ New tracker</button>
       </section>
@@ -116,22 +163,24 @@
           <input id="rate" type="range" min="0.7" max="1.4" step="0.05" />
         </section>
 
-        <section>
+        <section id="stockSettingsSection">
           <h2>Stocks</h2>
           <label>Finnhub API key (free, no card)</label>
           <input id="stocksApiKey" type="text" placeholder="e.g. cn8x9..." />
-          <label>Tickers, comma-separated</label>
+          <label for="stockSymbols">Watchlist tickers, comma-separated</label>
           <input id="stockSymbols" type="text" placeholder="e.g. AAPL, TSLA, NVDA" />
-          <p class="hint">Get a free key at finnhub.io → Sign up → Dashboard → API key.</p>
+          <label for="stockHoldings">Holdings, one per line</label>
+          <textarea id="stockHoldings" rows="4" placeholder="AAPL, 2.5, 180.00" aria-describedby="holdingsHint holdingsError"></textarea>
+          <p class="hint" id="holdingsHint">Enter ticker, shares, and average cost per share in USD. Use US-listed symbols supported by your Finnhub plan.</p>
+          <p class="error-state hidden" id="holdingsError" role="alert"></p>
+          <p class="hint"><a href="https://finnhub.io/register" target="_blank" rel="noopener noreferrer">Get a Finnhub API key</a> for stock quotes.</p>
         </section>
 
         <section>
           <h2>News</h2>
-          <label>GNews API key (free, no card)</label>
-          <input id="newsApiKey" type="text" placeholder="e.g. 93f1..." />
           <label>Comma-separated topics you follow</label>
-          <input id="newsTopics" type="text" placeholder="e.g. AI, 3D printing, Pardubice" />
-          <p class="hint">Get a free key at gnews.io → Sign up → copy your API key.</p>
+          <input id="newsTopics" type="text" placeholder="e.g. AI, 3D printing, astronomy" />
+          <p class="hint">Hacker News is free and needs no account or API key. Leave topics blank to see its front page.</p>
         </section>
 
         <section>
@@ -163,6 +212,5 @@
     </div>
   </div>
   <script type="module" src="app.js"></script>
-  <script type="module" src="olven.js"></script>
 </body>
 </html>

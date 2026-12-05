@@ -30,6 +30,18 @@ function left(ms) {
   return ms < 0 ? `overdue ${t}` : `${t} left`;
 }
 
+export function shippingOrders(data = load(CACHE_KEY, null)) {
+  if (!load(CFG_KEY, null)?.url) return [];
+  const { hidden, shipped } = loc();
+  const shipDays = data?.shipDays || 5;
+  const now = Date.now();
+  return (data?.items || [])
+    .filter((item) => item.soldAt && !item.shippedAt && !hidden.includes(item.id) && !shipped.includes(item.id)
+      && now - Date.parse(item.soldAt) < (shipDays + 10) * DAY)
+    .map((item) => ({ ...item, left: Date.parse(item.soldAt) + shipDays * DAY - now }))
+    .sort((a, b) => a.left - b.left);
+}
+
 function render(panel, data, msg) {
   const cfg = load(CFG_KEY, null);
   if (!cfg?.url) {
@@ -40,12 +52,10 @@ function render(panel, data, msg) {
     return;
   }
   const L = loc(), now = Date.now();
-  const shipDays = data?.shipDays || 5, staleDays = data?.staleDays || 30;
+  const staleDays = data?.staleDays || 30;
   const items = (data?.items || []).filter((i) => !L.hidden.includes(i.id));
   const listed = items.filter((i) => !i.soldAt);
-  const toShip = items
-    .filter((i) => i.soldAt && !i.shippedAt && !L.shipped.includes(i.id) && now - Date.parse(i.soldAt) < (shipDays + 10) * DAY)
-    .map((i) => ({ ...i, left: Date.parse(i.soldAt) + shipDays * DAY - now })).sort((a, b) => a.left - b.left);
+  const toShip = shippingOrders(data);
   const stale = listed.filter((i) => now - Date.parse(L.reposted[i.id] || i.listedAt) >= staleDays * DAY)
     .sort((a, b) => Date.parse(a.listedAt) - Date.parse(b.listedAt));
   const sold30 = items.filter((i) => i.soldAt && now - Date.parse(i.soldAt) < 30 * DAY);
@@ -83,6 +93,7 @@ async function refresh(panel) {
     d.fetchedAt = Date.now();
     save(CACHE_KEY, d);
     render(panel, d);
+    document.dispatchEvent(new Event("olvenchange"));
   } catch (e) {
     render(panel, load(CACHE_KEY, null), `Couldn't sync (${e.message}). Showing saved data.`);
   }
@@ -117,14 +128,16 @@ function mount() {
       save(CFG_KEY, { url, key }); return refresh(panel);
     }
     if (a === "refresh") return refresh(panel);
-    if (a === "disconnect") { localStorage.removeItem(CFG_KEY); localStorage.removeItem(CACHE_KEY); return render(panel, null); }
+    if (a === "disconnect") { localStorage.removeItem(CFG_KEY); localStorage.removeItem(CACHE_KEY); document.dispatchEvent(new Event("olvenchange")); return render(panel, null); }
     if (a === "shipped") L.shipped.push(id);
     if (a === "gone") L.hidden.push(id);
     if (a === "reposted") L.reposted[id] = new Date().toISOString();
-    save(LOC_KEY, L); render(panel, load(CACHE_KEY, null));
+    save(LOC_KEY, L); render(panel, load(CACHE_KEY, null)); document.dispatchEvent(new Event("olvenchange"));
   });
 
   setInterval(() => { if (panel.classList.contains("active") && load(CFG_KEY, null)?.url) render(panel, load(CACHE_KEY, null)); }, 60000);
   render(panel, load(CACHE_KEY, null));
+  if (load(CFG_KEY, null)?.url) refresh(panel);
 }
-mount();
+// app.js captures the original tabs first, then Olven manages its own tab.
+document.addEventListener("DOMContentLoaded", mount, { once: true });
