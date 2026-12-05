@@ -1,5 +1,5 @@
 // Network-first for app files, so updates arrive by themselves (no more clearing cache).
-const CACHE = "benedict-v4";
+const CACHE = "benedict-v5";
 const SHELL = ["./", "./index.html", "./app.css", "./app.js", "./ics-parser.js", "./planner.js", "./vendor/ical.min.js", "./olven.js", "./manifest.json", "./icon180.png", "./icon192.png", "./icon512.png"];
 
 self.addEventListener("install", (e) => {

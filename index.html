@@ -23,7 +23,7 @@
       <button class="tab active" data-tab="today">Today</button>
       <button class="tab" data-tab="calendar">Calendar</button>
       <button class="tab" data-tab="news">News</button>
-      <button class="tab" data-tab="life">Life</button>
+      <button class="tab" data-tab="fitness">Fitness</button>
     </nav>
 
     <main>
@@ -42,6 +42,22 @@
             <span id="weatherTemp"></span>
             <span id="weatherNote" class="accent"></span>
           </div>
+        </div>
+
+        <div class="dashboard-agenda">
+          <section aria-labelledby="dashboardEvents">
+            <h2 class="section-label" id="dashboardEvents">Upcoming events</h2>
+            <div id="timeline" class="timeline" aria-live="polite"></div>
+          </section>
+
+          <section aria-labelledby="dashboardTasks">
+            <h2 class="section-label" id="dashboardTasks">Open tasks</h2>
+            <div id="taskList" class="task-list" aria-live="polite"></div>
+            <div class="add-row">
+              <input id="taskInput" type="text" aria-label="New task" placeholder="Add a task…" />
+              <button id="addTaskBtn" type="button" class="add-btn" aria-label="Add task">+</button>
+            </div>
+          </section>
         </div>
 
         <section class="assistant-card" aria-labelledby="assistantTitle">
@@ -66,9 +82,6 @@
           <div id="dayPlan" aria-live="polite"></div>
         </section>
 
-        <h2 class="section-label">Coming up</h2>
-        <div id="timeline" class="timeline"></div>
-
         <details class="assistant-card">
           <summary>Reminders</summary>
           <form id="morningReminder" class="assistant-fields">
@@ -79,12 +92,6 @@
           <p class="hint">Open the downloaded reminder in your calendar and enable its alert to receive it with Benedict closed.</p>
         </details>
 
-        <h2 class="section-label">Tasks</h2>
-        <div id="taskList" class="task-list"></div>
-        <div class="add-row">
-          <input id="taskInput" type="text" placeholder="Add a task…" />
-          <button id="addTaskBtn" class="add-btn">+</button>
-        </div>
       </section>
 
       <section id="tab-calendar" class="panel">
@@ -97,8 +104,8 @@
         <div id="newsList" class="news-list"></div>
       </section>
 
-      <section id="tab-life" class="panel">
-        <p class="hint">Your own trackers — weight, habits, anything. Tap a card for its full history. Never included in the daily report.</p>
+      <section id="tab-fitness" class="panel">
+        <p class="hint">Track workouts, activity, weight, and other habits. Tap a tracker to see its history.</p>
         <div id="trackerList" class="tracker-list"></div>
         <button id="addTrackerBtn" class="add-tracker-btn">+ New tracker</button>
       </section>
@@ -159,11 +166,11 @@
 
         <section>
           <h2>News</h2>
-          <label>GNews API key (free, no card)</label>
+          <label>GNews API key</label>
           <input id="newsApiKey" type="text" placeholder="e.g. 93f1..." />
           <label>Comma-separated topics you follow</label>
           <input id="newsTopics" type="text" placeholder="e.g. AI, 3D printing, Pardubice" />
-          <p class="hint">Get a free key at gnews.io → Sign up → copy your API key.</p>
+          <p class="hint"><a href="https://gnews.io/register" target="_blank" rel="noopener noreferrer">Sign up for a GNews API key</a>, then copy it from your GNews dashboard.</p>
         </section>
 
         <section>

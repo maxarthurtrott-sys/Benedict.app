@@ -27,7 +27,7 @@ export function parseICS(raw, now = new Date()) {
     const start = startDate.toJSDate();
     const end = endDate.toJSDate();
     if (start >= endOfWindow || (end < startOfWindow && start < startOfWindow)) return;
-    events.push({ title: event.summary, location: event.location, start, end });
+    events.push({ title: event.summary, location: event.location, allDay: startDate.isDate, start, end });
   }
 
   try {

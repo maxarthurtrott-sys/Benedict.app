@@ -1,4 +1,4 @@
-import { askBenedict, planDay, reminderCalendar } from "./planner.js";
+import { askBenedict, localDate, planDay, reminderCalendar } from "./planner.js";
 import { shippingOrders } from "./olven.js";
 import { parseICS } from "./ics-parser.js";
 
@@ -313,7 +313,9 @@ function escapeHtml(str) {
 
 function renderTimeline(container, events, emptyMsg, isError) {
   container.innerHTML = "";
-  const upcoming = events.filter((e) => e.start > new Date()).slice(0, 8);
+  const now = new Date();
+  const upcoming = events.filter((event) => event.start > now || event.end > now).slice(0, 8);
+  const dayFormat = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" });
   if (!upcoming.length) {
     container.innerHTML = `<div class="${isError ? "error-state" : "empty-state"}">${emptyMsg}</div>`;
     return;
@@ -321,22 +323,31 @@ function renderTimeline(container, events, emptyMsg, isError) {
   for (const e of upcoming) {
     const row = document.createElement("div");
     row.className = "event";
-    row.innerHTML = `<span class="event-time">${formatTime(e.start)}</span><span class="event-title">${escapeHtml(e.title || "Untitled event")}</span>`;
+    const startDay = localDate(e.start);
+    const day = startDay === localDate(now) ? "Today" : dayFormat.format(e.start);
+    const time = e.allDay ? "All day" : formatTime(e.start);
+    row.innerHTML = `<div><span class="event-title">${escapeHtml(e.title || "Untitled event")}</span>
+      <time class="event-time" datetime="${e.allDay ? startDay : e.start.toISOString()}">${day} · ${time}</time></div>`;
     container.appendChild(row);
   }
 }
 
 function renderTasks() {
   const tasks = getTasks();
-  const active = tasks.filter((t) => !t.done);
+  const active = tasks.filter((task) => !task.done).sort((a, b) => {
+    const dateFor = (task) => task.due || (task.plannedAt && localDate(new Date(task.plannedAt))) || "9999";
+    return dateFor(a).localeCompare(dateFor(b));
+  });
   els.taskList.innerHTML = "";
   if (!active.length) {
     els.taskList.innerHTML = `<div class="empty-state">No open tasks.</div>`;
     return;
   }
   active.forEach((t) => {
-    const row = document.createElement("div");
+    const row = document.createElement("button");
+    row.type = "button";
     row.className = "task-item";
+    row.setAttribute("aria-label", `Mark ${t.text} complete`);
     row.innerHTML = `<span class="task-check"></span><span>${escapeHtml(t.text)}${t.due ? ` · due ${escapeHtml(t.due)}` : ""}${t.plannedAt ? ` · planned ${escapeHtml(new Date(t.plannedAt).toLocaleString())}` : ""}</span>`;
     row.addEventListener("click", () => {
       const all = getTasks();
