@@ -822,8 +822,8 @@ async function loadAndRender() {
   els.briefText.textContent = briefingText;
 
 
-  els.speakBtn.onclick = () => speak(buildSpokenReport(briefingText, getTasks()), settings);
-  if (settings.autoSpeak && briefingText) speak(buildSpokenReport(briefingText, getTasks()), settings);
+  els.speakBtn.onclick = () => speak(buildSpokenReport([briefingText, schoolReport()].filter(Boolean).join(" "), getTasks()), settings);
+  if (settings.autoSpeak && briefingText) speak(buildSpokenReport([briefingText, schoolReport()].filter(Boolean).join(" "), getTasks()), settings);
 }
 
 let plannerContext = { events: [], calendarReady: false, rain: null };
@@ -948,10 +948,125 @@ document.addEventListener("olvenchange", () => {
 });
 renderShippingReminder();
 
+const SCHOOL_KEY = "benedict_school";
+const schoolTypes = { test: "Test", assignment: "Assignment", homework: "Homework" };
+const schoolForm = document.getElementById("schoolForm");
+const schoolDateLabel = document.getElementById("schoolDateLabel");
+const schoolItems = document.getElementById("schoolItems");
+const schoolBriefing = document.getElementById("schoolBriefing");
+const saveSchool = document.getElementById("saveSchool");
+const cancelSchoolEdit = document.getElementById("cancelSchoolEdit");
+const schoolDateFormat = new Intl.DateTimeFormat(undefined, { weekday: "long", month: "short", day: "numeric" });
+let schoolEditId = null;
+
+function getSchoolItems() {
+  try {
+    const items = JSON.parse(localStorage.getItem(SCHOOL_KEY));
+    if (Array.isArray(items)) return items.filter((item) => item?.id && Object.hasOwn(schoolTypes, item.type)
+      && typeof item.title === "string" && /^\d{4}-\d{2}-\d{2}$/.test(item.date)
+      && Number.isFinite(Date.parse(item.date + "T12:00:00")))
+      .sort((a, b) => a.date.localeCompare(b.date));
+  } catch {}
+  return [];
+}
+
+function schoolDate(date) {
+  return schoolDateFormat.format(new Date(date + "T12:00:00"));
+}
+
+function schoolReport(now = new Date()) {
+  const today = localDate(now);
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const horizon = new Date(now);
+  horizon.setDate(horizon.getDate() + 7);
+  const upcoming = getSchoolItems().filter((item) =>
+    item.date <= localDate(horizon) && (item.type !== "test" || item.date >= today));
+  if (!upcoming.length) return "";
+  const descriptions = upcoming.slice(0, 4).map((item) => {
+    const when = item.date < today ? "overdue" : item.date === today ? "today"
+      : item.date === localDate(tomorrow) ? "tomorrow" : schoolDate(item.date);
+    return `${schoolTypes[item.type]}: ${item.title}, ${when}`;
+  });
+  const more = upcoming.length > descriptions.length ? ` See School for ${upcoming.length - descriptions.length} more.` : "";
+  return `School. ${descriptions.join(". ")}.${more}`;
+}
+
+function renderSchool() {
+  const today = localDate();
+  const items = getSchoolItems();
+  schoolItems.replaceChildren();
+  if (!items.length) schoolItems.textContent = "No school items yet.";
+  for (const item of items) {
+    const row = document.createElement("div");
+    row.className = "assistant-item";
+    const title = document.createElement("strong");
+    title.textContent = `${schoolTypes[item.type]} · ${item.title}`;
+    const date = document.createElement("p");
+    const past = item.date < today ? (item.type === "test" ? " · Past test" : " · Overdue") : "";
+    date.textContent = schoolDate(item.date) + past;
+    row.append(title, date,
+      makeAction("Edit", () => editSchool(item)),
+      makeAction("Mark done", () => {
+        writeSchool(getSchoolItems().filter(({ id }) => id !== item.id));
+        if (schoolEditId === item.id) resetSchoolForm();
+      }));
+    schoolItems.append(row);
+  }
+  schoolBriefing.textContent = schoolReport();
+  schoolBriefing.classList.toggle("hidden", !schoolBriefing.textContent);
+}
+
+function writeSchool(items) {
+  localStorage.setItem(SCHOOL_KEY, JSON.stringify(items));
+  renderSchool();
+}
+
+function updateSchoolDateLabel() {
+  schoolDateLabel.firstChild.textContent = schoolForm.elements.type.value === "test" ? "Test date " : "Due date ";
+}
+
+function resetSchoolForm() {
+  schoolEditId = null;
+  schoolForm.reset();
+  updateSchoolDateLabel();
+  saveSchool.textContent = "Add item";
+  cancelSchoolEdit.classList.add("hidden");
+}
+
+function editSchool(item) {
+  schoolEditId = item.id;
+  schoolForm.elements.type.value = item.type;
+  schoolForm.elements.title.value = item.title;
+  schoolForm.elements.date.value = item.date;
+  updateSchoolDateLabel();
+  saveSchool.textContent = "Save changes";
+  cancelSchoolEdit.classList.remove("hidden");
+  schoolForm.elements.title.focus();
+}
+
+schoolForm.elements.type.addEventListener("change", updateSchoolDateLabel);
+cancelSchoolEdit.addEventListener("click", resetSchoolForm);
+schoolForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const { type, title, date } = Object.fromEntries(new FormData(schoolForm));
+  if (!title.trim()) {
+    schoolForm.elements.title.focus();
+    return;
+  }
+  const id = schoolEditId || crypto.randomUUID();
+  const items = getSchoolItems().filter((item) => item.id !== id);
+  writeSchool([...items, { id, type, title: title.trim(), date }]);
+  resetSchoolForm();
+});
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) renderSchool();
+});
+renderSchool();
 loadAndRender();
 
 /* ---------- backup, persistence, updates ---------- */
-const BACKUP_KEYS = [STORAGE_KEY, TASKS_KEY, TRACKERS_KEY, morningTimeKey, "benedict_olven_config", "benedict_olven_local"];
+const BACKUP_KEYS = [STORAGE_KEY, TASKS_KEY, TRACKERS_KEY, SCHOOL_KEY, morningTimeKey, "benedict_olven_config", "benedict_olven_local"];
 navigator.storage?.persist?.(); // ask the browser not to evict our data
 const backupNote = document.getElementById("backupNote");
 function showBackupNote() {

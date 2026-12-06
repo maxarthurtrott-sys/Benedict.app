@@ -1,4 +1,4 @@
-const CACHE = "benedict-v6";
+const CACHE = "benedict-v7";
 const SHELL = ["./", "./index.html", "./app.css", "./app.js", "./ics-parser.js", "./planner.js", "./vendor/ical.min.js", "./olven.js", "./manifest.json", "./icon180.png", "./icon192.png", "./icon512.png"];
 const APP_URLS = new Set(SHELL.map((file) => new URL(file, self.registration.scope).href));
 
