@@ -21,6 +21,7 @@
 
     <nav class="tabs">
       <button class="tab active" data-tab="today">Today</button>
+      <button class="tab" data-tab="school">School</button>
       <button class="tab" data-tab="calendar">Calendar</button>
       <button class="tab" data-tab="news">News</button>
       <button class="tab" data-tab="fitness">Fitness</button>
@@ -38,8 +39,9 @@
         <div class="brief-card">
           <div class="brief-header">
             <p id="briefText" class="brief-text">Loading your briefing…</p>
-            <button id="speakBtn" class="speak-btn" title="Read briefing aloud">🔊</button>
+            <button id="speakBtn" class="speak-btn" title="Read briefing aloud" aria-label="Read briefing aloud">🔊</button>
           </div>
+          <p id="schoolBriefing" class="hidden"></p>
           <div id="weatherRow" class="weather-row hidden">
             <span id="weatherTemp"></span>
             <span id="weatherNote" class="accent"></span>
@@ -94,6 +96,24 @@
           <p class="hint">Open the downloaded reminder in your calendar and enable its alert to receive it with Benedict closed.</p>
         </details>
 
+      </section>
+
+      <section id="tab-school" class="panel">
+        <h2 class="section-label">School</h2>
+        <form class="assistant-fields" id="schoolForm">
+          <label>Type
+            <select name="type">
+              <option value="test">Test</option>
+              <option value="assignment">Assignment</option>
+              <option value="homework">Homework</option>
+            </select>
+          </label>
+          <label>Title <input name="title" placeholder="Math chapter 4" maxlength="160" required /></label>
+          <label id="schoolDateLabel">Test date <input name="date" type="date" required /></label>
+          <button class="assistant-button" id="saveSchool" type="submit">Add item</button>
+          <button class="assistant-button hidden" id="cancelSchoolEdit" type="button">Cancel edit</button>
+        </form>
+        <div id="schoolItems" aria-live="polite"></div>
       </section>
 
       <section id="tab-calendar" class="panel">

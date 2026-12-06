@@ -354,3 +354,15 @@ main { flex: 1; padding: 18px 20px calc(env(safe-area-inset-bottom, 0px) + 30px)
   padding: 10px;
 }
 #portfolio { margin-bottom: 16px; }
+
+#schoolForm select {
+  color: #e6e9ee;
+  background: #1b2430;
+  border: 1px solid #657185;
+  border-radius: 6px;
+  padding: 6px;
+}
+#schoolBriefing {
+  margin-top: 12px;
+  line-height: 1.5;
+}
