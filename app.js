@@ -176,21 +176,74 @@ async function fetchWeather(settings) {
   }
 }
 
-async function fetchCalendar(settings) {
-  calendarError = null;
-  if (!settings.icsUrl) return [];
-  const url = settings.useProxy ? CORS_PROXY + encodeURIComponent(settings.icsUrl) : settings.icsUrl;
+const CALENDAR_FILE_KEY = "benedict_calendar_file";
+const calendarFile = document.getElementById("calendarFile");
+const calendarFileStatus = document.getElementById("calendarFileStatus");
+const removeCalendarFile = document.getElementById("removeCalendarFile");
+
+function showCalendarFileStatus() {
+  const imported = Boolean(localStorage.getItem(CALENDAR_FILE_KEY));
+  calendarFileStatus.textContent = imported ? "Using your imported calendar. Import a fresh file to update it." : "";
+  removeCalendarFile.classList.toggle("hidden", !imported);
+}
+
+calendarFile.addEventListener("change", async () => {
+  const file = calendarFile.files[0];
+  if (!file) return;
   try {
-    const res = await fetch(url);
-    if (!res.ok) {
-      calendarError = `The calendar link responded with an error (status ${res.status}). Double-check the link is correct.`;
+    const raw = await file.text();
+    parseICS(raw);
+    localStorage.setItem(CALENDAR_FILE_KEY, raw);
+    showCalendarFileStatus();
+    loadAndRender();
+  } catch {
+    calendarFileStatus.textContent = "Could not import this file. Check that it is an .ics calendar and fits in device storage.";
+  } finally {
+    calendarFile.value = "";
+  }
+});
+removeCalendarFile.addEventListener("click", () => {
+  localStorage.removeItem(CALENDAR_FILE_KEY);
+  showCalendarFileStatus();
+  loadAndRender();
+});
+showCalendarFileStatus();
+
+async function fetchCalendar(settings, importedCalendar) {
+  calendarError = null;
+  if (importedCalendar) {
+    try { return parseICS(importedCalendar); }
+    catch {
+      calendarError = "Could not read the imported calendar. Import a fresh .ics file in Settings.";
       return [];
     }
-    const text = await res.text();
-    return parseICS(text);
-  } catch (e) {
-    console.error(e);
-    calendarError = "Couldn't reach the calendar link — your browser likely blocked it (CORS). Try turning on \"route through a public CORS proxy\" in Settings.";
+  }
+  if (!settings.icsUrl) return [];
+  let url;
+  try {
+    url = new URL(settings.icsUrl);
+    if (!["https:", "http:"].includes(url.protocol)) throw new Error("Unsupported calendar URL");
+  } catch {
+    calendarError = "Enter a full calendar link in Settings or import a downloaded .ics file.";
+    return [];
+  }
+  const proxy = settings.useProxy && !/\/private-[^/]+\//i.test(url.pathname);
+  let response;
+  try {
+    response = await fetch(proxy ? CORS_PROXY + encodeURIComponent(url.href) : url.href, { signal: AbortSignal.timeout(8000) });
+  } catch {
+    calendarError = "Benedict could not fetch the calendar. If the link downloads in your browser, import the .ics file in Settings.";
+    return [];
+  }
+  if (!response.ok) {
+    const source = proxy ? "The calendar proxy" : "The calendar server";
+    calendarError = `${source} returned HTTP ${response.status}. If the link downloads in your browser, import the .ics file in Settings.`;
+    return [];
+  }
+  try {
+    return parseICS(await response.text());
+  } catch {
+    calendarError = "The response was not a readable calendar. Try importing the downloaded .ics file in Settings.";
     return [];
   }
 }
@@ -368,7 +421,7 @@ function buildBriefing(events, rainSlot, weatherJson, stocks, news, portfolio) {
   const upcoming = events.filter((e) => e.start > new Date());
   const next = upcoming[0];
   if (next) lines.push(`Next up: ${next.title} at ${formatTime(next.start)}.`);
-  else if (!events.length && getSettings().icsUrl && !calendarError) lines.push("Nothing left on the calendar for today.");
+  else if (!events.length && (getSettings().icsUrl || localStorage.getItem(CALENDAR_FILE_KEY)) && !calendarError) lines.push("Nothing left on the calendar for today.");
 
   if (rainSlot) {
     lines.push(`Rain's expected around ${formatTime(new Date(rainSlot.dt * 1000))} — grab an umbrella.`);
@@ -779,7 +832,9 @@ els.addTrackerBtn.addEventListener("click", () => {
 /* ---------- main render ---------- */
 async function loadAndRender() {
   const settings = getSettings();
-  const missingSetup = !settings.weatherKey || !settings.icsUrl;
+  const importedCalendar = localStorage.getItem(CALENDAR_FILE_KEY);
+  const hasCalendar = Boolean(importedCalendar || settings.icsUrl);
+  const missingSetup = !settings.weatherKey || !hasCalendar;
   els.setupNotice.classList.toggle("hidden", !missingSetup);
 
   renderTasks();
@@ -792,7 +847,7 @@ async function loadAndRender() {
   const extraSources = Promise.all([fetchStocks(settings, holdings), fetchNews(settings)]);
   const [weatherJson, events] = await Promise.all([
     fetchWeather(settings),
-    fetchCalendar(settings),
+    fetchCalendar(settings, importedCalendar),
   ]);
 
   if (weatherJson?.list?.[0]) {
@@ -800,14 +855,14 @@ async function loadAndRender() {
     els.weatherTemp.textContent = `${Math.round(weatherJson.list[0].main.temp)}°C now`;
   }
   const rainSlot = willRainToday(weatherJson);
-  plannerContext = { events, calendarReady: Boolean(settings.icsUrl && !calendarError), rain: rainSlot ? new Date(rainSlot.dt * 1000) : null };
+  plannerContext = { events, calendarReady: hasCalendar && !calendarError, rain: rainSlot ? new Date(rainSlot.dt * 1000) : null };
   if (planOpened) renderDayPlan();
   if (rainSlot) els.weatherNote.textContent = `Rain near ${formatTime(new Date(rainSlot.dt * 1000))}`;
 
-  const todayEmptyMsg = settings.icsUrl ? (calendarError || "Nothing on the calendar right now.") : "Nothing on the calendar right now.";
-  const calendarEmptyMsg = settings.icsUrl
+  const todayEmptyMsg = hasCalendar ? (calendarError || "Nothing on the calendar right now.") : "Nothing on the calendar right now.";
+  const calendarEmptyMsg = hasCalendar
     ? (calendarError || "No upcoming events found.")
-    : "Add a calendar link in Settings to see events.";
+    : "Add a calendar link or import an .ics file in Settings.";
   renderTimeline(els.timeline, events, todayEmptyMsg, !!calendarError);
   renderTimeline(els.calendarList, events, calendarEmptyMsg, !!calendarError);
 
@@ -1066,7 +1121,7 @@ renderSchool();
 loadAndRender();
 
 /* ---------- backup, persistence, updates ---------- */
-const BACKUP_KEYS = [STORAGE_KEY, TASKS_KEY, TRACKERS_KEY, SCHOOL_KEY, morningTimeKey, "benedict_olven_config", "benedict_olven_local"];
+const BACKUP_KEYS = [STORAGE_KEY, TASKS_KEY, TRACKERS_KEY, SCHOOL_KEY, CALENDAR_FILE_KEY, morningTimeKey, "benedict_olven_config", "benedict_olven_local"];
 navigator.storage?.persist?.(); // ask the browser not to evict our data
 const backupNote = document.getElementById("backupNote");
 function showBackupNote() {

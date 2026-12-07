@@ -162,9 +162,14 @@
           <input id="icsUrl" type="text" placeholder="https://calendar.google.com/calendar/ical/.../basic.ics" />
           <label class="checkbox-row">
             <input id="useProxy" type="checkbox" />
-            <span>My calendar won't load directly — route through a public CORS proxy</span>
+            <span>Use a public CORS proxy for a public calendar link</span>
           </label>
-          <p class="hint">Only enable this if the calendar tab stays empty with a valid link — a third-party proxy will see the URL and its contents.</p>
+          <p class="hint">A public proxy can see your link and events. Benedict connects directly for private Google Calendar links.</p>
+          <label for="calendarFile">Import a downloaded calendar (.ics)</label>
+          <input id="calendarFile" type="file" accept=".ics,text/calendar" />
+          <p class="hint">An imported file stays on this device and takes priority over the link. Import it again when your calendar changes.</p>
+          <p id="calendarFileStatus" role="status"></p>
+          <button id="removeCalendarFile" class="tracker-btn hidden" type="button">Remove imported calendar</button>
         </section>
 
         <section>
