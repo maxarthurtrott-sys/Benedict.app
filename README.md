@@ -27,3 +27,15 @@ The calendar parser uses the bundled ICAL.js 2.2.1 library under the [Mozilla Pu
 - The News tab uses Hacker News through its free Algolia API. It focuses on technology and science. Leave topics blank for the front page or enter up to six topics for recent results.
 - In **Stocks → Edit stock settings**, add your Finnhub key and enter one position per line, such as `AAPL, 2.5, 180`. Use shares and average cost per share in USD. The portfolio and briefing use available quotes to estimate unrealized gain or loss. Positions with unavailable quotes are excluded from totals.
 - After an update is deployed, reopen Benedict online. If a new version activates while Benedict is open, use **Reload app** when you're ready. Updates keep your saved data as long as you use the same site address. When publishing a new release, bump the cache version in `service-worker.js` so installed apps detect the release.
+
+## Google Calendar live sync
+
+A Google Calendar secret iCal link can download successfully in the browser while cross-origin requests from Benedict fail. For automatic updates, you can run a small relay in your own Google account. It reads a single calendar feed URL that you configure.
+
+1. Open [Google Apps Script](https://script.google.com/) and create a project. Copy in [the Google Calendar relay](integrations/google-calendar.gs).
+2. In **Project Settings → Script properties**, add `GOOGLE_ICS_URL` using your **Secret address in iCal format** from Google Calendar. Keep it out of the repository.
+3. Run **createBenedictKey** once. In Script properties, copy the resulting `BENEDICT_KEY`.
+4. Deploy as a **Web app**, choose **Execute as me**, and allow access to **Anyone** if your account permits it. Authorize the requested connection to Google Calendar. The endpoint returns calendar data only when given your generated key.
+5. In **Benedict → Calendar → Connect calendar**, paste the deployment's `/exec` URL with `?key=YOUR_GENERATED_KEY` appended into **Google Calendar live-sync link** and save. Treat the whole link and Benedict backups as private.
+
+Benedict refreshes the feed when opened and when brought to the foreground after five minutes. The relay uses the calendar data Google publishes in the feed, so Google's feed itself can lag. An optional .ics file is used as a fallback and is labeled as an imported copy. Disable the relay or change its key in Script properties to revoke access.

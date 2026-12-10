@@ -11,6 +11,8 @@ const TRACKERS_KEY = "benedict_trackers";
 const CORS_PROXY = "https://corsproxy.io/?url=";
 
 let calendarError = null;
+let calendarSource = "";
+let lastCalendarCheck = 0;
 
 const els = {
   settingsBtn: document.getElementById("settingsBtn"),
@@ -44,7 +46,7 @@ const els = {
   detailHistory: document.getElementById("detailHistory"),
 };
 
-const settingsFields = ["weatherKey", "cityName", "icsUrl", "newsTopics", "stocksApiKey", "stockSymbols", "stockHoldings"];
+const settingsFields = ["weatherKey", "cityName", "icsUrl", "calendarSyncUrl", "homeStop", "newsTopics", "stocksApiKey", "stockSymbols", "stockHoldings"];
 
 /* ---------- storage ---------- */
 function getSettings() {
@@ -57,7 +59,7 @@ function getSettings() {
 }
 function defaultSettings() {
   return {
-    weatherKey: "", cityName: "", icsUrl: "", newsTopics: "",
+    weatherKey: "", cityName: "", icsUrl: "", calendarSyncUrl: "", homeStop: "", newsTopics: "",
     autoSpeak: false, voiceName: "", rate: 1, useProxy: false,
     stocksApiKey: "", stockSymbols: "", stockHoldings: "",
   };
@@ -183,12 +185,13 @@ const removeCalendarFile = document.getElementById("removeCalendarFile");
 
 function showCalendarFileStatus() {
   const imported = Boolean(localStorage.getItem(CALENDAR_FILE_KEY));
-  calendarFileStatus.textContent = imported ? "Using your imported calendar. Import a fresh file to update it." : "";
+  calendarFileStatus.textContent = imported ? "An imported calendar is saved on this device." : "";
   removeCalendarFile.classList.toggle("hidden", !imported);
 }
 
-calendarFile.addEventListener("change", async () => {
-  const file = calendarFile.files[0];
+async function importCalendarFile(event) {
+  const picker = event.currentTarget;
+  const file = picker.files[0];
   if (!file) return;
   try {
     const raw = await file.text();
@@ -197,10 +200,18 @@ calendarFile.addEventListener("change", async () => {
     showCalendarFileStatus();
     loadAndRender();
   } catch {
-    calendarFileStatus.textContent = "Could not import this file. Check that it is an .ics calendar and fits in device storage.";
+    const message = "Could not import this file. Check that it is an .ics calendar and fits in device storage.";
+    calendarFileStatus.textContent = message;
+    document.getElementById("calendarSource").textContent = message;
   } finally {
-    calendarFile.value = "";
+    picker.value = "";
   }
+}
+calendarFile.addEventListener("change", importCalendarFile);
+document.getElementById("calendarTabFile").addEventListener("change", importCalendarFile);
+document.getElementById("calendarSettings").addEventListener("click", () => {
+  openSettings();
+  document.getElementById("calendarSyncUrl").focus();
 });
 removeCalendarFile.addEventListener("click", () => {
   localStorage.removeItem(CALENDAR_FILE_KEY);
@@ -210,42 +221,47 @@ removeCalendarFile.addEventListener("click", () => {
 showCalendarFileStatus();
 
 async function fetchCalendar(settings, importedCalendar) {
-  calendarError = null;
-  if (importedCalendar) {
-    try { return parseICS(importedCalendar); }
-    catch {
-      calendarError = "Could not read the imported calendar. Import a fresh .ics file in Settings.";
-      return [];
+  const link = settings.calendarSyncUrl || settings.icsUrl;
+  let error = "";
+  if (link) {
+    try {
+      const url = new URL(link);
+      const sync = Boolean(settings.calendarSyncUrl);
+      if (sync ? (url.origin !== "https://script.google.com" || !/^\/macros\/s\/[\w-]+\/exec$/.test(url.pathname))
+        : !["https:", "http:"].includes(url.protocol)) {
+        throw new Error("Check the calendar link in Settings.");
+      }
+      const proxy = !sync && settings.useProxy && !/\/private-[^/]+\//i.test(url.pathname);
+      const response = await fetch(proxy ? CORS_PROXY + encodeURIComponent(url.href) : url.href, {
+        signal: AbortSignal.timeout(8000), cache: "no-store", referrerPolicy: "no-referrer",
+      }).catch(() => { throw new Error("Benedict could not reach the calendar link."); });
+      if (!response.ok) throw new Error(`${proxy ? "The calendar proxy" : "The calendar server"} returned HTTP ${response.status}.`);
+      let raw;
+      if (sync) {
+        const payload = await response.json().catch(() => ({}));
+        if (typeof payload?.ics !== "string") {
+          throw new Error("Google live sync did not return a calendar. Check the deployment link, key, and script settings.");
+        }
+        raw = payload.ics;
+      } else {
+        raw = await response.text();
+      }
+      const events = parseICS(raw);
+      return { events, source: sync ? "Synced from Google Calendar." : "Updated from your calendar link." };
+    } catch (failure) {
+      error = failure.message;
     }
   }
-  if (!settings.icsUrl) return [];
-  let url;
-  try {
-    url = new URL(settings.icsUrl);
-    if (!["https:", "http:"].includes(url.protocol)) throw new Error("Unsupported calendar URL");
-  } catch {
-    calendarError = "Enter a full calendar link in Settings or import a downloaded .ics file.";
-    return [];
+  if (importedCalendar) {
+    try {
+      return { events: parseICS(importedCalendar), source: error
+        ? `${error} Showing your last .ics import.`
+        : "Showing your imported .ics file." };
+    } catch {
+      return { events: [], error: "Could not read the imported calendar. Import a fresh .ics file." };
+    }
   }
-  const proxy = settings.useProxy && !/\/private-[^/]+\//i.test(url.pathname);
-  let response;
-  try {
-    response = await fetch(proxy ? CORS_PROXY + encodeURIComponent(url.href) : url.href, { signal: AbortSignal.timeout(8000) });
-  } catch {
-    calendarError = "Benedict could not fetch the calendar. If the link downloads in your browser, import the .ics file in Settings.";
-    return [];
-  }
-  if (!response.ok) {
-    const source = proxy ? "The calendar proxy" : "The calendar server";
-    calendarError = `${source} returned HTTP ${response.status}. If the link downloads in your browser, import the .ics file in Settings.`;
-    return [];
-  }
-  try {
-    return parseICS(await response.text());
-  } catch {
-    calendarError = "The response was not a readable calendar. Try importing the downloaded .ics file in Settings.";
-    return [];
-  }
+  return { events: [], error: error && `${error} Connect live sync or import an .ics file from Calendar.` };
 }
 
 function readHoldings(text) {
@@ -421,7 +437,7 @@ function buildBriefing(events, rainSlot, weatherJson, stocks, news, portfolio) {
   const upcoming = events.filter((e) => e.start > new Date());
   const next = upcoming[0];
   if (next) lines.push(`Next up: ${next.title} at ${formatTime(next.start)}.`);
-  else if (!events.length && (getSettings().icsUrl || localStorage.getItem(CALENDAR_FILE_KEY)) && !calendarError) lines.push("Nothing left on the calendar for today.");
+  else if (!events.length && calendarSource && !calendarError) lines.push("Nothing left on the calendar for today.");
 
   if (rainSlot) {
     lines.push(`Rain's expected around ${formatTime(new Date(rainSlot.dt * 1000))} — grab an umbrella.`);
@@ -830,10 +846,14 @@ els.addTrackerBtn.addEventListener("click", () => {
 });
 
 /* ---------- main render ---------- */
-async function loadAndRender() {
+let renderVersion = 0;
+
+async function loadAndRender({ announce = true } = {}) {
+  const version = ++renderVersion;
+  lastCalendarCheck = Date.now();
   const settings = getSettings();
   const importedCalendar = localStorage.getItem(CALENDAR_FILE_KEY);
-  const hasCalendar = Boolean(importedCalendar || settings.icsUrl);
+  const hasCalendar = Boolean(importedCalendar || settings.calendarSyncUrl || settings.icsUrl);
   const missingSetup = !settings.weatherKey || !hasCalendar;
   els.setupNotice.classList.toggle("hidden", !missingSetup);
 
@@ -845,10 +865,16 @@ async function loadAndRender() {
   try { holdings = readHoldings(settings.stockHoldings); }
   catch { holdings = new Map(); }
   const extraSources = Promise.all([fetchStocks(settings, holdings), fetchNews(settings)]);
-  const [weatherJson, events] = await Promise.all([
+  const [weatherJson, calendar] = await Promise.all([
     fetchWeather(settings),
     fetchCalendar(settings, importedCalendar),
   ]);
+
+  if (version !== renderVersion) return;
+  const { events, source = "", error = "" } = calendar;
+  calendarError = error;
+  calendarSource = source;
+  document.getElementById("calendarSource").textContent = source;
 
   if (weatherJson?.list?.[0]) {
     els.weatherRow.classList.remove("hidden");
@@ -867,6 +893,7 @@ async function loadAndRender() {
   renderTimeline(els.calendarList, events, calendarEmptyMsg, !!calendarError);
 
   const [stocks, news] = await extraSources;
+  if (version !== renderVersion) return;
   syncStockTrackers(stocks);
   if (stocks.length) renderLife();
   renderNews(settings, news);
@@ -878,13 +905,15 @@ async function loadAndRender() {
 
 
   els.speakBtn.onclick = () => speak(buildSpokenReport([briefingText, schoolReport()].filter(Boolean).join(" "), getTasks()), settings);
-  if (settings.autoSpeak && briefingText) speak(buildSpokenReport([briefingText, schoolReport()].filter(Boolean).join(" "), getTasks()), settings);
+  if (announce && settings.autoSpeak && briefingText) speak(buildSpokenReport([briefingText, schoolReport()].filter(Boolean).join(" "), getTasks()), settings);
 }
 
 let plannerContext = { events: [], calendarReady: false, rain: null };
 let planOpened = false;
 let draftTask = null;
 const askForm = document.getElementById("askForm");
+const askInput = document.getElementById("askInput");
+const askTransit = document.getElementById("askTransit");
 const askReply = document.getElementById("askReply");
 const speakReply = document.getElementById("speakReply");
 const taskDraft = document.getElementById("taskDraft");
@@ -963,11 +992,45 @@ document.getElementById("planDay").addEventListener("click", () => {
   planOpened = true;
   renderDayPlan();
 });
-askForm.addEventListener("submit", (event) => {
-  event.preventDefault();
-  const reply = askBenedict(document.getElementById("askInput").value, plannerContext);
+function schoolAnswer(query) {
+  if (!/\b(school|study|homework|tests?|exams?|assignments?|due)\b/i.test(query)) return null;
+  if (/^(remind me|add)\b/i.test(query)) return null;
+  const date = new Date();
+  const tomorrow = /\btomorrow\b/i.test(query);
+  if (tomorrow) date.setDate(date.getDate() + 1);
+  const day = localDate(date);
+  if (/\bstudy\b/i.test(query)) {
+    const target = studyTarget();
+    return { message: target ? `Set aside some study time for ${target.title}, ${schoolDate(target.date)}.`
+      : "There is no urgent study item in your School tab." };
+  }
+  if (tomorrow || /\btoday\b/i.test(query)) {
+    const items = getSchoolItems().filter((item) => item.date === day);
+    return { message: items.length ? items.map((item) => `${schoolTypes[item.type]}: ${item.title}`).join(". ") + "."
+      : `No items are recorded in School for ${tomorrow ? "tomorrow" : "today"}.` };
+  }
+  return { message: schoolReport() || "There are no upcoming items in your School tab." };
+}
+
+function transitAnswer(query, settings) {
+  if (!/\b(?:bus(?:es)? home|transit home|directions home|get home)\b/i.test(query)) return null;
+  if (!settings.homeStop) return { message: "Add the name of a stop near home under Settings, Transit." };
+  const url = new URL("https://www.google.com/maps/dir/");
+  url.search = new URLSearchParams({ api: "1", destination: settings.homeStop, travelmode: "transit" });
+  return { message: `Open Maps for transit directions to ${settings.homeStop} from your current location.`, url };
+}
+
+function answerQuestion(readAloud = false) {
+  const settings = getSettings();
+  const query = askInput.value.trim();
+  if (!query) return;
+  const reply = transitAnswer(query, settings) || schoolAnswer(query) || askBenedict(query, plannerContext);
   askReply.textContent = reply.message;
+  askTransit.classList.toggle("hidden", !reply.url);
+  if (reply.url) askTransit.href = reply.url.href;
+  else askTransit.removeAttribute("href");
   speakReply.classList.toggle("hidden", !("speechSynthesis" in window));
+  if (readAloud) speak(reply.message, settings);
   draftTask = reply.task || null;
   taskDraft.classList.toggle("hidden", !draftTask);
   if (!draftTask) return;
@@ -975,6 +1038,56 @@ askForm.addEventListener("submit", (event) => {
   taskDraft.elements.text.value = draftTask.text;
   taskDraft.elements.due.value = draftTask.due;
   taskDraft.elements.text.focus();
+}
+
+askForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  answerQuestion();
+});
+
+const talkButton = document.getElementById("talkToBenedict");
+const voiceStatus = document.getElementById("voiceStatus");
+const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+let recognition;
+talkButton.addEventListener("click", () => {
+  if (!SpeechRecognition) {
+    voiceStatus.textContent = "This browser does not support in-app voice input. Try the microphone on your keyboard.";
+    askInput.focus();
+    return;
+  }
+  if (recognition) {
+    recognition.abort();
+    voiceStatus.textContent = "";
+    return;
+  }
+  const session = new SpeechRecognition();
+  session.lang = "en-US";
+  session.interimResults = false;
+  session.onresult = (event) => {
+    askInput.value = event.results[event.resultIndex][0].transcript;
+    voiceStatus.textContent = "";
+    answerQuestion(true);
+  };
+  session.onerror = (event) => {
+    if (event.error === "aborted") return;
+    voiceStatus.textContent = event.error === "not-allowed" || event.error === "service-not-allowed"
+      ? "Enable microphone access for Benedict, or use keyboard dictation."
+      : "Voice input did not finish. Try again or use keyboard dictation.";
+  };
+  session.onend = () => {
+    recognition = null;
+    talkButton.textContent = "Talk to Benedict";
+    if (voiceStatus.textContent === "Listening…") voiceStatus.textContent = "No speech heard. Try again or type.";
+  };
+  try {
+    recognition = session;
+    session.start();
+    talkButton.textContent = "Stop listening";
+    voiceStatus.textContent = "Listening…";
+  } catch {
+    recognition = null;
+    voiceStatus.textContent = "Voice input could not start. Try your keyboard microphone.";
+  }
 });
 speakReply.addEventListener("click", () => speak(askReply.textContent, getSettings()));
 taskDraft.addEventListener("submit", (event) => {
@@ -996,6 +1109,26 @@ morningReminder.addEventListener("submit", (event) => {
   first.setHours(hours, minutes, 0, 0);
   if (+first <= Date.now()) first.setDate(first.getDate() + 1);
   downloadReminder("Benedict morning briefing", first, true, "Open Benedict and tap Plan my day.");
+});
+const personalReminder = document.getElementById("personalReminder");
+personalReminder.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const status = document.getElementById("personalReminderStatus");
+  const [hours, minutes] = personalReminder.elements.time.value.split(":").map(Number);
+  const start = new Date();
+  start.setHours(hours, minutes, 0, 0);
+  const outside = personalReminder.elements.activity.value === "outside";
+  if (+start <= Date.now()) {
+    if (!outside) {
+      status.textContent = "Choose a time later today.";
+      return;
+    }
+    start.setDate(start.getDate() + 1);
+  }
+  const target = studyTarget();
+  downloadReminder(outside ? "Go outside" : "Study time", start, outside,
+    !outside && target ? `Work on ${target.title}.` : "Reminder from Benedict.");
+  status.textContent = "Open the downloaded calendar reminder and enable its alert.";
 });
 document.addEventListener("olvenchange", () => {
   renderShippingReminder();
@@ -1027,6 +1160,13 @@ function getSchoolItems() {
 
 function schoolDate(date) {
   return schoolDateFormat.format(new Date(date + "T12:00:00"));
+}
+
+function studyTarget(now = new Date()) {
+  const today = localDate(now);
+  const soon = new Date(now);
+  soon.setDate(soon.getDate() + 2);
+  return getSchoolItems().find((item) => item.date >= today && item.date <= localDate(soon));
 }
 
 function schoolReport(now = new Date()) {
@@ -1115,7 +1255,13 @@ schoolForm.addEventListener("submit", (event) => {
   resetSchoolForm();
 });
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) renderSchool();
+  if (!document.hidden) {
+    renderSchool();
+    const settings = getSettings();
+    if ((settings.calendarSyncUrl || settings.icsUrl) && Date.now() - lastCalendarCheck > 5 * 60_000) {
+      loadAndRender({ announce: false });
+    }
+  }
 });
 renderSchool();
 loadAndRender();
