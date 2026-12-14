@@ -1,3 +1,4 @@
+import { FILM_CHECKLIST_KEY, initFilmChecklist } from "./film-checklist.js";
 import { askBenedict, localDate, planDay, reminderCalendar } from "./planner.js";
 import { shippingOrders } from "./olven.js";
 import { parseICS } from "./ics-parser.js";
@@ -1267,7 +1268,7 @@ renderSchool();
 loadAndRender();
 
 /* ---------- backup, persistence, updates ---------- */
-const BACKUP_KEYS = [STORAGE_KEY, TASKS_KEY, TRACKERS_KEY, SCHOOL_KEY, CALENDAR_FILE_KEY, morningTimeKey, "benedict_olven_config", "benedict_olven_local"];
+const BACKUP_KEYS = [STORAGE_KEY, TASKS_KEY, TRACKERS_KEY, SCHOOL_KEY, CALENDAR_FILE_KEY, FILM_CHECKLIST_KEY, morningTimeKey, "benedict_olven_config", "benedict_olven_local"];
 navigator.storage?.persist?.(); // ask the browser not to evict our data
 const backupNote = document.getElementById("backupNote");
 function showBackupNote() {
@@ -1320,3 +1321,5 @@ if ("serviceWorker" in navigator) {
     }
   });
 }
+
+initFilmChecklist();

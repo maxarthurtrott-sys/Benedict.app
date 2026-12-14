@@ -21,6 +21,7 @@
 
     <nav class="tabs">
       <button class="tab active" data-tab="today">Today</button>
+      <button class="tab" data-tab="film">Film</button>
       <button class="tab" data-tab="school">School</button>
       <button class="tab" data-tab="calendar">Calendar</button>
       <button class="tab" data-tab="news">News</button>
@@ -110,6 +111,37 @@
           <p class="hint">Open the downloaded reminder in your calendar and enable its alert to receive it with Benedict closed.</p>
         </details>
 
+      </section>
+
+      <section id="tab-film" class="panel" aria-labelledby="filmTitle">
+        <h2 id="filmTitle">The Man. The Myth. The Legend.</h2>
+        <div class="assistant-card film-progress">
+          <label for="filmProgressBar">Production progress</label>
+          <strong id="filmProgress" aria-live="polite"></strong>
+          <progress id="filmProgressBar" value="0" max="100"></progress>
+        </div>
+
+        <form class="assistant-fields" id="filmTaskForm">
+          <label>Section
+            <select name="category">
+              <option value="chapter">Film chapter</option>
+              <option value="expedition">Expedition</option>
+            </select>
+          </label>
+          <label>Group <input name="group" list="filmGroups" required /></label>
+          <datalist id="filmGroups"></datalist>
+          <label>New task <input name="title" required /></label>
+          <button type="submit" class="assistant-button">Add task</button>
+        </form>
+        <details class="assistant-card">
+          <summary>Load checklist from link</summary>
+          <form id="filmImportForm" class="assistant-fields">
+            <label>Checklist link <input name="checklistLink" type="url" required /></label>
+            <button type="submit" class="assistant-button">Load checklist</button>
+          </form>
+        </details>
+        <p id="filmStatus" role="status"></p>
+        <div id="filmTasks"></div>
       </section>
 
       <section id="tab-school" class="panel">
