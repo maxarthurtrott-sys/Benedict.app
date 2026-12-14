@@ -372,3 +372,42 @@ main { flex: 1; padding: 18px 20px calc(env(safe-area-inset-bottom, 0px) + 30px)
 #personalReminderStatus:empty {
   display: none;
 }
+
+.film-progress {
+  display: grid;
+  gap: 8px;
+}
+
+.film-progress progress {
+  width: 100%;
+  accent-color: #b08a52;
+}
+
+.film-group h4 {
+  margin: 0 0 10px;
+}
+
+.film-task {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 0;
+  cursor: pointer;
+}
+
+.film-task input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 1px 0 0;
+  accent-color: #b08a52;
+}
+
+.film-task input:checked + span {
+  color: #a7b2c2;
+  text-decoration: line-through;
+}
+
+#filmStatus:empty {
+  display: none;
+}
