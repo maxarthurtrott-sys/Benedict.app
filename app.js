@@ -590,7 +590,7 @@ function speak(text, settings) {
   speechSynthesis.speak(utter);
 }
 function buildSpokenReport(briefing, tasks) {
-  const parts = [briefing];
+  const parts = ["Hello.", briefing];
   const open = tasks.filter((t) => !t.done);
   if (open.length) {
     parts.push(`You've got ${open.length} open task${open.length > 1 ? "s" : ""}: ${open.slice(0, 5).map((t) => t.text).join(", ")}.`);
