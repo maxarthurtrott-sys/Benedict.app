@@ -1,5 +1,7 @@
 # Benedict
 
+Run [Benedict Room](room/README.md) on a Windows or Linux PC for hands-free voice, a monitor dashboard, proactive reminders and bus departures. On Windows, extract the full project and double-click **Start Benedict.cmd** with Python 3.12 installed.
+
 Open Benedict over HTTPS so the installable app can cache its files. The planner and Ask Benedict run in the browser. Calendar, weather, stocks, news, and Olven each use the credentials or feed you enter in Settings or Olven.
 
 ## Planning and reminders

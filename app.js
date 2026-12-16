@@ -170,7 +170,7 @@ async function fetchWeather(settings) {
   if (!settings.weatherKey || !settings.cityName) return null;
   const url = `https://api.openweathermap.org/data/2.5/forecast?q=${encodeURIComponent(settings.cityName)}&units=metric&appid=${settings.weatherKey}`;
   try {
-    const res = await fetch(url);
+    const res = await fetch(url, roomPC ? { signal: AbortSignal.timeout(8000) } : undefined);
     if (!res.ok) throw new Error("weather fetch failed");
     return await res.json();
   } catch (e) {
@@ -232,13 +232,17 @@ async function fetchCalendar(settings, importedCalendar) {
         : !["https:", "http:"].includes(url.protocol)) {
         throw new Error("Check the calendar link in Settings.");
       }
-      const proxy = !sync && settings.useProxy && !/\/private-[^/]+\//i.test(url.pathname);
-      const response = await fetch(proxy ? CORS_PROXY + encodeURIComponent(url.href) : url.href, {
+      const localFeed = roomPC && !sync && url.origin === "https://calendar.google.com"
+        && url.pathname.startsWith("/calendar/ical/") && url.pathname.endsWith("/basic.ics");
+      const proxy = !sync && !localFeed && settings.useProxy && !/\/private-[^/]+\//i.test(url.pathname);
+      const target = localFeed ? "/api/feed" : proxy ? CORS_PROXY + encodeURIComponent(url.href) : url.href;
+      const response = await fetch(target, {
+        ...(localFeed ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: url.href }) } : {}),
         signal: AbortSignal.timeout(8000), cache: "no-store", referrerPolicy: "no-referrer",
       }).catch(() => { throw new Error("Benedict could not reach the calendar link."); });
       if (!response.ok) throw new Error(`${proxy ? "The calendar proxy" : "The calendar server"} returned HTTP ${response.status}.`);
       let raw;
-      if (sync) {
+      if (sync || localFeed) {
         const payload = await response.json().catch(() => ({}));
         if (typeof payload?.ics !== "string") {
           throw new Error("Google live sync did not return a calendar. Check the deployment link, key, and script settings.");
@@ -848,13 +852,28 @@ els.addTrackerBtn.addEventListener("click", () => {
 
 /* ---------- main render ---------- */
 let renderVersion = 0;
+const roomPC = location.origin === "http://127.0.0.1:8765";
+let roomCalendar = { google: false, events: [] };
+
+function withRoomEvents(calendar) {
+  if (!roomCalendar.events.length && !roomCalendar.google) return calendar;
+  const unique = new Map();
+  for (const event of [...calendar.events, ...roomCalendar.events]) {
+    unique.set(event.title + ":" + event.start.getTime(), event);
+  }
+  return {
+    events: Array.from(unique.values()).sort((a, b) => a.start - b.start),
+    source: [calendar.source, roomCalendar.google ? "Google Calendar via Room." : "Includes local Room events."].filter(Boolean).join(" "),
+    error: roomCalendar.google ? "" : calendar.error,
+  };
+}
 
 async function loadAndRender({ announce = true } = {}) {
   const version = ++renderVersion;
   lastCalendarCheck = Date.now();
   const settings = getSettings();
   const importedCalendar = localStorage.getItem(CALENDAR_FILE_KEY);
-  const hasCalendar = Boolean(importedCalendar || settings.calendarSyncUrl || settings.icsUrl);
+  const hasCalendar = Boolean(roomCalendar.google || importedCalendar || settings.calendarSyncUrl || settings.icsUrl);
   const missingSetup = !settings.weatherKey || !hasCalendar;
   els.setupNotice.classList.toggle("hidden", !missingSetup);
 
@@ -872,7 +891,7 @@ async function loadAndRender({ announce = true } = {}) {
   ]);
 
   if (version !== renderVersion) return;
-  const { events, source = "", error = "" } = calendar;
+  const { events, source = "", error = "" } = withRoomEvents(calendar);
   calendarError = error;
   calendarSource = source;
   document.getElementById("calendarSource").textContent = source;
@@ -1265,10 +1284,25 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 renderSchool();
-loadAndRender();
+loadAndRender({ announce: !(roomPC && location.hash === "#room") });
+
+if (roomPC) {
+  import("./room/room.js").then(({ mountRoom }) => mountRoom({
+    context: () => plannerContext, tasks: getTasks, school: getSchoolItems,
+    report: () => els.briefText.textContent, settings: getSettings,
+    saveTask: savePlannedTask, finishTask: task => savePlannedTask({ ...task, done:true }),
+    addSchool: item => writeSchool([...getSchoolItems(), { ...item, id: crypto.randomUUID() }]),
+    refresh: (data) => {
+      roomCalendar = data;
+      return loadAndRender({ announce: false });
+    }
+  })).catch(() => {
+    if (location.hash === "#room") els.setupNotice.textContent = "Restart Benedict Room from the downloaded folder.";
+  });
+}
 
 /* ---------- backup, persistence, updates ---------- */
-const BACKUP_KEYS = [STORAGE_KEY, TASKS_KEY, TRACKERS_KEY, SCHOOL_KEY, CALENDAR_FILE_KEY, FILM_CHECKLIST_KEY, morningTimeKey, "benedict_olven_config", "benedict_olven_local"];
+const BACKUP_KEYS = ["benedict_room_config", "benedict_room_events", STORAGE_KEY, TASKS_KEY, TRACKERS_KEY, SCHOOL_KEY, CALENDAR_FILE_KEY, FILM_CHECKLIST_KEY, morningTimeKey, "benedict_olven_config", "benedict_olven_local"];
 navigator.storage?.persist?.(); // ask the browser not to evict our data
 const backupNote = document.getElementById("backupNote");
 function showBackupNote() {
