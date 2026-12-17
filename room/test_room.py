@@ -1,10 +1,14 @@
 """Run with the installed environment from the repository root."""
 from datetime import datetime, timezone
-from unittest import TestCase
-from unittest.mock import patch
+from unittest import TestCase, IsolatedAsyncioTestCase
+from unittest.mock import patch, call
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from aiohttp.test_utils import AioHTTPTestCase
 from aiohttp import web
 import accounts
+import device
+import ollama
 import server
 import transit
 
@@ -38,6 +42,77 @@ class LocalServer(AioHTTPTestCase):
             with self.assertRaises(ValueError):
                 server.dispatch("event", {}, None)
             save.assert_not_called()
+
+    async def test_app_manifest_and_sleep_request(self):
+        headers = {"Host": server.HOST, "Origin": server.ORIGIN}
+        response = await self.client.get("/manifest.json", headers=headers)
+        manifest = await response.json(content_type=None)
+        self.assertEqual((manifest["display"], manifest["start_url"]), ("standalone", "/#room"))
+        with patch.object(device.IdleGuard, "start", return_value=True) as start, \
+                patch.object(device.IdleGuard, "stop") as stop:
+            first = await self.client.ws_connect("/api/awake", headers=headers)
+            self.assertTrue((await first.receive_json())["active"])
+            second = await self.client.ws_connect("/api/awake", headers=headers)
+            self.assertTrue((await second.receive_json())["active"])
+            await first.close()
+            stop.assert_not_called()
+            await second.close()
+            start.assert_awaited_once()
+            stop.assert_awaited_once()
+
+
+class Desktop(IsolatedAsyncioTestCase):
+    async def test_windows_allows_monitor_sleep_and_releases_system_request(self):
+        guard = device.IdleGuard()
+        with patch.object(device.sys, "platform", "win32"), patch.object(device.ctypes, "windll", create=True) as dll:
+            self.assertTrue(await guard.start())
+            await guard.stop()
+            self.assertEqual(dll.kernel32.SetThreadExecutionState.call_args_list, [call(0x80000001), call(0x80000000)])
+
+    def test_browser_opens_in_app_mode(self):
+        with patch.object(device, "app_browser", return_value="chrome"), patch("subprocess.Popen") as launch:
+            device.launch(server.ORIGIN + "/#room")
+            self.assertIn("--app=" + server.ORIGIN + "/#room", launch.call_args.args[0])
+
+
+class OptionalServices(TestCase):
+    def test_only_approved_network_types_and_downloaded_model(self):
+        for invalid in ("8.8.8.8", "169.254.169.254", "example.com", "10.1.1.1:8080"):
+            with self.assertRaises(ValueError):
+                ollama.target(invalid, "model")
+        with TemporaryDirectory() as work, patch.object(ollama, "CONFIG", Path(work) / "config"), \
+                patch.object(ollama, "request", return_value={"models": [{"name": "small:latest"}]}):
+            device = {"host": "192.168.1.5", "model": "small"}
+            self.assertEqual(ollama.configure(device), device)
+            with self.assertRaises(ValueError):
+                ollama.configure({**device, "model":"missing"})
+            self.assertEqual(ollama.load(), device)
+            ollama.configure({})
+            self.assertIsNone(ollama.load())
+
+    def test_calendar_access_and_write_scope(self):
+        saved = {"service": {}, "id": "bedroom@example.com", "write": False}
+        with patch("accounts.vault", return_value=saved), patch("accounts.shared_access",
+                   return_value=("token", "https://www.googleapis.com/calendar/v3/calendars/shared/events")) as access, \
+                patch("accounts.requests.request") as request:
+            request.return_value.json.return_value = {"items": []}
+            self.assertEqual(accounts.read("calendar"), [])
+            access.assert_called_once_with(saved, False)
+            self.assertIn("/shared/events", request.call_args.args[1])
+        with self.assertRaises(PermissionError):
+            accounts.shared_access(saved, writing=True)
+
+    def test_pardubice_city_services_only(self):
+        stop = {"place":{"departure":"2026-01-01T10:00:00Z"}, "tripId":"abc",
+                "agencyName":"Dopravní podnik města Pardubic a.s.", "headsign":"Pardubice,Hůrka",
+                "routeShortName":"9", "realTime":False}
+        data = {"stopTimes":[stop,stop,{**stop,"tripId":"b","cancelled":True},
+                             {**stop,"tripId":"c","agencyName":"Other"},
+                             {**stop,"tripId":"d","place":{"departure":"2026-01-01T10:00:00Z","pickupType":"NOT_ALLOWED"}}]}
+        with patch("transit.fetch", return_value=data):
+            rows = transit.departures("test", 0)
+            self.assertEqual(len(rows),1)
+            self.assertEqual((rows[0]["to"], rows[0]["live"]), ("Hůrka",False))
 
 
 class Sources(TestCase):

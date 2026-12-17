@@ -6,6 +6,9 @@ export class RoomAudio {
     this.session = 0;
     this.playback = 0;
     this.paused = false;
+    this.buffer = [];
+    this.remaining = 0;
+    window.speechSynthesis?.getVoices();
   }
 
   async enableSound() {
@@ -41,7 +44,20 @@ export class RoomAudio {
         if (id !== this.session) return;
         this.node = new AudioWorkletNode(this.context, "room-mic");
         this.node.port.onmessage = ({ data }) => {
-          if (!this.paused && socket.readyState === WebSocket.OPEN && socket.bufferedAmount < 32000) socket.send(data);
+          if (this.paused || socket.readyState !== WebSocket.OPEN || socket.bufferedAmount >= 32000) return;
+          // Avoid decoding continuous silence. Keep 300 ms of lead-in and
+          // enough silence after the last word for Vosk to finish the phrase.
+          const samples = new Int16Array(data);
+          if (samples.some(sample => Math.abs(sample) > 110)) this.remaining = 18;
+          if (!this.remaining) {
+            this.buffer.push(data);
+            if (this.buffer.length > 3) this.buffer.shift();
+            return;
+          }
+          for (const previous of this.buffer) socket.send(previous);
+          this.buffer.length = 0;
+          this.remaining--;
+          socket.send(data);
         };
         this.input = this.context.createMediaStreamSource(stream);
         this.input.connect(this.node);
@@ -62,6 +78,7 @@ export class RoomAudio {
 
   mute(reason = "") {
     ++this.session;
+    this.buffer.length = this.remaining = 0;
     this.input?.disconnect();
     this.node?.disconnect();
     this.stream?.getTracks().forEach(track => track.stop());
@@ -71,6 +88,7 @@ export class RoomAudio {
 
   pause(value) {
     this.paused = value;
+    this.buffer.length = this.remaining = 0;
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send("reset");
   }
 
@@ -78,6 +96,29 @@ export class RoomAudio {
     ++this.playback;
     this.controller?.abort();
     this.source?.stop();
+    this.cancelBuiltIn?.();
+  }
+
+  async builtIn(text) {
+    if (!this.systemVoice) return false;
+    const voice = window.speechSynthesis?.getVoices().find(v => v.localService && /^en[-_]/i.test(v.lang));
+    if (!voice) return false;
+    return new Promise(resolve => {
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.voice = voice;
+      utterance.lang = voice.lang;
+      const finish = success => {
+        clearTimeout(timeout);
+        utterance.onend = utterance.onerror = null;
+        this.cancelBuiltIn = null;
+        resolve(success);
+      };
+      const timeout = setTimeout(() => { finish(false); speechSynthesis.cancel(); }, 35000);
+      this.cancelBuiltIn = () => { finish(true); speechSynthesis.cancel(); };
+      utterance.onend = () => finish(true);
+      utterance.onerror = () => finish(false);
+      speechSynthesis.speak(utterance);
+    });
   }
 
   async say(text) {
@@ -86,6 +127,8 @@ export class RoomAudio {
     this.controller = new AbortController();
     const parts = text.slice(0, 1550).match(/.{1,190}(?:[.!?]\s+|\s+|$)|.{1,190}/gs) || [];
     for (const part of parts) {
+      if (id !== this.playback) return;
+      if (await this.builtIn(part)) continue;
       if (id !== this.playback) return;
       const res = await fetch("/api/speak", { method: "POST", body: part,
         signal: AbortSignal.any([this.controller.signal, AbortSignal.timeout(30000)]) });

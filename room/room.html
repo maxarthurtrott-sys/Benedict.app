@@ -14,13 +14,14 @@
 <header class="room-bar">
   <span class="room-logo"><i></i> BENEDICT</span>
   <span id="roomStatus" role="status">Microphone off</span>
-  <button id="roomSetup">Room settings</button>
+  <button id="roomSetup">Settings</button>
   <button id="roomExit">Open app</button>
 </header>
 <div class="room-body">
   <main class="room-main">
     <p id="roomDate" class="room-label"></p>
     <h1 id="roomClock"></h1>
+    <div class="room-signal" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
     <div class="room-controls">
       <button id="roomMic" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg><span>Start listening</span></button>
       <button id="roomBrief">Read briefing</button>
@@ -33,16 +34,26 @@
       <input aria-label="Ask Benedict" placeholder="Ask Benedict anything…" autocomplete="off" maxlength="350" required>
       <button aria-label="Send question" type="submit">↑</button>
     </form>
+    <div class="room-shortcuts">
+      <button id="roomBoard">Pardubice departures</button>
+      <button id="roomRide">Bus home</button>
+      <button id="roomStudyNow">School</button>
+    </div>
+    <div id="roomBoardPanel" hidden>
+      <div class="room-row"><strong id="roomStation"></strong><button id="roomHideBoard">Close</button></div>
+      <div id="roomBoardList"></div>
+      <small class="room-credit">Prague time · <a href="https://www.dpmp.cz/cestovani-mhd/panel-odjezdu.html" target="_blank" rel="noreferrer">DPMP</a> via <a href="https://transitous.org/sources/" target="_blank" rel="noreferrer">Transitous</a> · © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a></small>
+    </div>
   </main>
   <aside class="room-side">
-    <section>
+    <section id="roomJourney">
       <div class="room-row"><h2>Next bus</h2><button id="roomSwitch">To school ⇄</button></div>
       <div id="roomRoute"></div>
       <div id="roomBuses"></div>
       <div class="room-row"><button id="roomDepartures">Find buses</button><button id="roomStops">Set stops</button></div>
       <small class="room-credit">Data via <a href="https://transitous.org/sources/" target="_blank" rel="noreferrer">Transitous</a> · © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a></small>
     </section>
-    <section>
+    <section id="roomSchedule">
       <div class="room-row"><h2>Up next</h2><button id="roomRefresh">Refresh</button></div>
       <div id="roomAgenda"></div>
       <div id="roomSources"></div>
@@ -54,8 +65,14 @@
 <dialog id="roomOptions" aria-label="Room settings">
   <div class="room-row"><h2>Room settings</h2><button id="roomClose">Done</button></div>
   <p>Start listening keeps the microphone on while Room is open. Recognition and speech run on this PC. Say “Hey Benedict”, then ask a question. You have 10 seconds for a follow-up.</p>
+  <label><input id="roomCompact" type="checkbox"> Compact voice window</label>
+  <label><input id="roomSystemVoice" type="checkbox"> Use a built-in offline English voice when available</label>
+  <label><input id="roomAwake" type="checkbox"> Prevent idle sleep while Room is open</label>
+  <p id="roomPower" role="status"></p>
+  <label><input id="roomDisplay" type="checkbox"> Keep the display on too</label>
   <h3>Bus route</h3>
-  <p>Find each public stop by name and town. Check the suggested town before selecting. Searches send the query or the two stop IDs to Transitous.</p>
+  <p>Departures shows DPMP city buses and trolleybuses at Hlavní nádraží by default. Choose a different stop below. Add Home and School for journeys. Searches send stop names or IDs to Transitous.</p>
+  <label><input id="roomPardubice" type="checkbox"> Search Home and School within Pardubice</label>
   <div id="roomPickers"></div>
   <label>Minutes to walk to the stop <input id="roomWalk" type="number" min="0" max="90" value="5"></label>
   <h3>Daily routine</h3>
@@ -72,4 +89,13 @@
   <h3>Connections</h3>
   <p id="roomAccounts"></p>
   <p>Use Open app to import your existing Benedict backup and manage school, tasks and calendar feeds. See the Room guide in the download for optional sign-ins.</p>
+  <h3>Ollama on your home network</h3>
+  <p>Optional. Unmatched questions and recent chat replies go to this device over your home network. Only connect to a trusted PC or Pi. Use 127.0.0.1 for this PC or an SSH tunnel.</p>
+  <form id="roomAI">
+    <label>Device IPv4 address <input id="roomHost" placeholder="192.168.1.50" maxlength="15" required></label>
+    <label>Installed model <input id="roomModel" placeholder="qwen2.5:1.5b" maxlength="120" required></label>
+    <button id="roomConnect" type="submit">Test and connect</button>
+    <button id="roomDisconnect" type="button">Disconnect</button>
+  </form>
+  <p id="roomAIStatus" role="status"></p>
 </dialog>

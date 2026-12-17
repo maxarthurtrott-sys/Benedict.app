@@ -68,7 +68,7 @@ export function busSummary(route, walk, now = new Date()) {
 }
 
 export function busQuery(query, last) {
-  if (last && /^(?:and |what about )?(?:the )?(?:next|later|another|following)(?: one| bus)?$/i.test(query)) {
+  if (last && /^(?:and |(?:what|with|how) about )?(?:the )?(?:next|later|another|following)(?: one| bus)?$/i.test(query)) {
     return { ...last, skip: true };
   }
   if (last && /^(?:and |what about )?(?:tomorrow|tomorrow morning)$/i.test(query)) {

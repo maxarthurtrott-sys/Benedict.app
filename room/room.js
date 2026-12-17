@@ -64,7 +64,8 @@ export async function mountRoom(app) {
   document.getElementById("settingsBtn").before(open);
   const config = {
     morning:localStorage.getItem("benedict_morning_time") || "07:00", study:"17:00",
-    walk:5, city:app.settings().cityName || "", alerts:true, commute:false, ...read(configKey, {})
+    walk:5, city:app.settings().cityName || "Pardubice", alerts:true, commute:false,
+    compact:true, pardubice:true, awake:true, display:false, systemVoice:true, ...read(configKey, {})
   };
   const save = () => localStorage.setItem(configKey, JSON.stringify(config));
   const sources = { available:[], failed:[], calendar:[], teams:[], gmail:[], chat:false };
@@ -81,6 +82,7 @@ export async function mountRoom(app) {
   let ticket = 0, pending, lastBus, routeHome = false, leave, timer, wakeLock;
   let history = [], busOptions = [];
   const music = new Audio();
+  let powerSocket, boardTime = 0;
   let tracks = [], trackIndex = 0, musicUrl;
   const voice = new RoomAudio(words => {
     const command = hear(words, Date.now() < followUntil);
@@ -97,12 +99,14 @@ export async function mountRoom(app) {
 
   function status() {
     $("Status").classList.toggle("on", listening);
-    $("Status").textContent = (speaking ? "Speaking" : busy ? "Thinking…" : !listening ? "Microphone off"
+    const message = (speaking ? "Speaking" : busy ? "Thinking…" : !listening ? "Microphone off"
       : Date.now() < followUntil ? "Listening for a follow-up…" : "Say “Hey Benedict”") +
       (auto ? " · Alerts on" : "");
+    if ($("Status").textContent !== message) $("Status").textContent = message;
   }
 
   function agenda() {
+    if (config.compact) return;
     const box = $("Agenda");
     box.replaceChildren();
     const calendar = events().slice(0, 3).map(e => ({
@@ -133,13 +137,20 @@ export async function mountRoom(app) {
       $("Refresh").disabled = true;
       const result = await api("status");
       sources.chat = result.chat;
+      sources.calendarMode = result.calendarMode || "primary";
+      if (!$("Options").open) {
+        $("AI").hidden = !!result.fixedModel;
+        $("Host").value = result.ollama?.host || "";
+        $("Model").value = result.ollama?.model || "";
+        $("AIStatus").textContent = result.chat ? "Ollama enabled." : "Ollama is off.";
+      }
       sources.available = result.sources;
       sources.failed = [];
       sources.gmail = [];
       sources.calendar = [];
       sources.teams = [];
       $("Accounts").textContent = (result.sources.length ? "Signed in to " + result.sources.join(", ") + "."
-        : "No optional accounts connected.") + (result.chat ? " Local chat enabled." : "");
+        : "No optional accounts connected.") + (result.sources.includes("calendar") ? " Calendar access is " + sources.calendarMode + "." : "");
       await Promise.all(result.sources.map(async name => {
         try {
           const values = await api(name);
@@ -157,10 +168,29 @@ export async function mountRoom(app) {
     return loading;
   }
 
+  async function connectAI(data) {
+    $("Connect").disabled = $("Disconnect").disabled = true;
+    $("AIStatus").textContent = "Checking…";
+    try {
+      const device = await api("ollama", data);
+      history = [];
+      sources.chat = !!device;
+      $("AIStatus").textContent = device ? "Connected to " + device.model + "." : "Ollama is off.";
+      if (!device) $("AI").reset();
+    } catch {
+      $("AIStatus").textContent = "No change saved. Check the private IPv4 address, installed model and port 11434.";
+    } finally { $("Connect").disabled = $("Disconnect").disabled = false; }
+  }
+  $("AI").onsubmit = e => {
+    e.preventDefault();
+    connectAI({host:$("Host").value.trim(), model:$("Model").value.trim()});
+  };
+  $("Disconnect").onclick = () => connectAI({});
+
   function pickStop(key, label, initial) {
     const form = document.createElement("form");
     const input = document.createElement("input");
-    input.placeholder = label + " stop and town";
+    input.placeholder = label + " stop";
     input.setAttribute("aria-label", input.placeholder);
     input.value = config[key]?.label || initial || "";
     input.maxLength = 100;
@@ -176,7 +206,7 @@ export async function mountRoom(app) {
       results.textContent = "Looking up stops…";
       search.disabled = true;
       try {
-        const choices = await api("stops", {name:input.value.trim()});
+        const choices = await api("stops", {name:input.value.trim(), pardubice:key === "board" || config.pardubice});
         results.textContent = choices.length ? "" : "Try adding a town or a different spelling.";
         if (!choices.length) return;
         const select = document.createElement("select");
@@ -188,6 +218,7 @@ export async function mountRoom(app) {
           config[key] = choices[select.value];
           input.value = config[key].label;
           save();
+          $("BoardPanel").hidden = true;
           lastBus = leave = null;
           busOptions = [];
           drawBuses();
@@ -199,9 +230,16 @@ export async function mountRoom(app) {
       finally { search.disabled = false; }
     };
   }
+  pickStop("board", "Departures", "Hlavní nádraží");
   pickStop("home", "Home", app.settings().homeStop);
   pickStop("school", "School");
-  for (const key of ["walk","city","morning","study","commute","alerts"]) {
+  function layout() {
+    room.classList.toggle("compact", config.compact);
+    voice.systemVoice = config.systemVoice;
+    if (!config.compact) agenda();
+  }
+  layout();
+  for (const key of ["walk","city","morning","study","commute","alerts","compact","systemVoice","awake","display","pardubice"]) {
     const element = $(key[0].toUpperCase()+key.slice(1));
     const checkbox = element.type === "checkbox";
     element[checkbox ? "checked" : "value"] = config[key];
@@ -213,11 +251,42 @@ export async function mountRoom(app) {
         drawBuses();
       }
       if (["walk","commute"].includes(key)) leave = null;
+      if (key === "compact" || key === "systemVoice") layout();
+      if (key === "awake") preventSleep();
+      if (key === "display") keepAwake();
       save();
     };
   }
 
+  async function departures() {
+    const name = config.board?.label || "Pardubice, Hlavní nádraží";
+    $("Station").textContent = name;
+    $("BoardList").replaceChildren();
+    $("BoardPanel").hidden = false;
+    boardTime = 0;
+    $("Journey").classList.remove("show");
+    lastBus = null;
+    try {
+      const rows = await api("departures", {stop:config.board?.id || ""});
+      if (!rows.length) return "No upcoming DPMP departures found at " + name + ". Try reselecting the stop.";
+      const stamp = new Intl.DateTimeFormat("en-GB",{hour:"2-digit", minute:"2-digit", timeZone:"Europe/Prague"});
+      const date = new Intl.DateTimeFormat("en-GB",{day:"numeric",month:"short",timeZone:"Europe/Prague"});
+      const format = row => {
+        const when = new Date(row.time);
+        return (date.format(when) === date.format(new Date()) ? "" : date.format(when) + " ") + stamp.format(when);
+      };
+      for (const row of rows) {
+        entry($("BoardList"), format(row), row.line + " · " + row.to, row.live ? "Live estimate" : "Scheduled");
+      }
+      boardTime = Date.now();
+      return "From " + name + ". " + rows.slice(0,3).map(row =>
+        "Line " + row.line + " to " + row.to + (row.live ? ", estimated at " : ", scheduled at ") + format(row)
+      ).join(". ") + ".";
+    } catch { return "I couldn't check Pardubice departures. Try again or use the DPMP link."; }
+  }
+
   function drawBuses() {
+    $("Journey").classList.toggle("show", busOptions.length > 0);
     const [from,to] = routeHome ? [config.school, config.home] : [config.home,config.school];
     $("Switch").textContent = (routeHome ? "To home" : "To school") + " ⇄";
     $("Route").textContent = from && to ? from.name + " → " + to.name : "Save two stops for departures in either direction.";
@@ -414,10 +483,12 @@ export async function mountRoom(app) {
           return "Reminder saved. Leave Room open with task alerts enabled to hear it.";
         });
       }
-      const google = sources.available.includes("calendar");
+      if (loading) await loading;
+      const google = sources.available.includes("calendar") && ["primary","shared"].includes(sources.calendarMode);
+      const destination = sources.calendarMode === "shared" ? "shared" : "primary";
       const conflict = events().some(e => e.start < end && e.end > start && !e.allDay);
       return draft((conflict ? "That overlaps a calendar event. " : "") + "Add " + title + " " + when +
-        " until " + time(end) + (google ? " to your primary Google Calendar?" : " to this PC’s local calendar?"), async () => {
+        " until " + time(end) + (google ? " to your " + destination + " Google Calendar?" : " to this PC’s local calendar?"), async () => {
         if (start <= new Date()) return "That time has passed.";
         if (google) {
           try {
@@ -454,6 +525,8 @@ export async function mountRoom(app) {
       });
     }
     if (/^(schedule|put |book |add )/.test(q)) return "Try “Add cinema tomorrow at seven P M” or “Add a maths test tomorrow”.";
+    if (/\b(departures?|departure board|trolley ?buses?)\b/.test(q) ||
+        (!config.school && /\bnext bus\b/.test(q) && !/\b(home|school)\b/.test(q))) return departures();
     const bus = busQuery(query, lastBus && Date.now() - lastBus.at < 2 * minute ? lastBus : null);
     if (bus) return buses(bus, auto && config.commute);
     lastBus = null;
@@ -518,6 +591,7 @@ export async function mountRoom(app) {
     status();
     $("Heard").textContent = announcement ? "Benedict" : query || "Hey Benedict";
     $("Actions").replaceChildren();
+    $("BoardPanel").hidden = true;
     $("Answer").textContent = "One moment…";
     $("Stop").hidden = false;
     const sound = voice.enableSound().catch(() => {});
@@ -527,7 +601,7 @@ export async function mountRoom(app) {
       if (morningAlerts) text = morningAlerts + " " + text;
     } catch { text = "I couldn't finish that. Check the connection and try again."; }
     if (id !== ticket) return;
-    $("Answer").textContent = text;
+    $("Answer").textContent = boardTime && !$("BoardPanel").hidden ? "Upcoming city departures" : text;
     $("Answer").scrollTop = 0;
     busy = false;
     speaking = true;
@@ -562,6 +636,10 @@ export async function mountRoom(app) {
   $("Setup").onclick = $("Stops").onclick = setup;
   $("Close").onclick = () => $("Options").close();
   $("Brief").onclick = () => run("Read my briefing");
+  $("Board").onclick = () => run("Pardubice departures");
+  $("HideBoard").onclick = () => { $("BoardPanel").hidden = true; };
+  $("Ride").onclick = () => run("Bus home");
+  $("StudyNow").onclick = () => run("What is due at school?");
   $("Refresh").onclick = refresh;
   $("Switch").onclick = () => {
     routeHome = !routeHome;
@@ -603,8 +681,14 @@ export async function mountRoom(app) {
   function clock() {
     if (!room.open) return;
     const now = new Date();
-    $("Clock").textContent = time(now);
-    $("Date").textContent = now.toLocaleDateString("en-GB",{ weekday:"long", day:"numeric", month:"long" });
+    if ($("Clock").textContent !== time(now)) {
+      $("Clock").textContent = time(now);
+      $("Date").textContent = now.toLocaleDateString("en-GB",{ weekday:"long", day:"numeric", month:"long" });
+    }
+    if (boardTime && Date.now() - boardTime > minute && !$("BoardPanel").hidden) {
+      $("BoardList").textContent = "Times expired. Choose Pardubice departures to refresh.";
+      boardTime = 0;
+    }
     if (listening && !busy && !speaking) status();
     timerDisplay();
     if (pending && Date.now() > pending.expires) {
@@ -640,8 +724,30 @@ export async function mountRoom(app) {
     else run(message,true);
   }
 
+  function preventSleep() {
+    powerSocket?.close();
+    powerSocket = null;
+    if (!config.awake || !room.open) {
+      $("Power").textContent = "The PC follows its usual sleep settings.";
+      return;
+    }
+    const socket = powerSocket = new WebSocket("ws://" + location.host + "/api/awake");
+    $("Power").textContent = "Requesting an idle sleep block…";
+    socket.onmessage = ({ data }) => {
+      if (socket === powerSocket && JSON.parse(data).active) {
+        $("Power").textContent = "Idle sleep block requested successfully. Keep the PC plugged in and lid open.";
+      }
+    };
+    socket.onclose = () => {
+      if (socket === powerSocket) $("Power").textContent = "Sleep protection unavailable. Check your PC’s power settings.";
+    };
+  }
   async function keepAwake() {
-    if (room.open && !document.hidden && navigator.wakeLock) {
+    if (!config.display || !room.open) {
+      wakeLock?.release();
+      return;
+    }
+    if (!document.hidden && navigator.wakeLock) {
       try { wakeLock = await navigator.wakeLock.request("screen"); } catch {}
     }
   }
@@ -649,11 +755,13 @@ export async function mountRoom(app) {
     if (room.open) return;
     room.showModal();
     $("Answer").textContent = greeting() + ". What can I help with?";
-    $("Heard").textContent = "Try “When is my next bus?”";
+    $("Heard").textContent = "Try “Hey Benedict, bus departures”";
     $("Actions").replaceChildren();
+    $("BoardPanel").hidden = true;
     drawBuses();
     clock();
     refresh();
+    preventSleep();
     keepAwake();
   };
   room.onclose = () => {
@@ -663,6 +771,7 @@ export async function mountRoom(app) {
     stopMusic();
     pending = timer = lastBus = null;
     history = [];
+    preventSleep();
     wakeLock?.release();
     if (location.hash === "#room") window.history.replaceState(null,"",location.pathname);
   };

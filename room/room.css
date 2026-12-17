@@ -71,3 +71,34 @@
   #roomOptions {padding:17px}
 }
 @media(prefers-reduced-motion:reduce){#room button{transition:none}}
+#room .room-shortcuts {display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+#room .room-shortcuts button {font-size:13px;border-radius:20px;padding:7px 12px;color:var(--gold)}
+#roomBoardPanel {padding:16px;background:#102234ed;border-radius:18px;border:1px solid var(--rule);margin-top:16px}
+#room #roomBoardPanel .room-entry {grid-template-columns:52px 1fr;font-size:14px;padding:8px 0}
+#roomBoardList {margin-top:10px}
+#room .room-signal {display:none}
+#room.compact {background:radial-gradient(ellipse at 50% 12%,#20394b,#102132 67%);padding:0 20px 24px}
+#room.compact .room-body {display:block;width:min(100%,520px);margin:0 auto;padding:16px 0}
+#room.compact .room-bar {width:min(100%,520px);margin:0 auto;flex-wrap:wrap;padding:16px 0;gap:8px}
+#room.compact .room-bar button {font-size:12px;padding:7px 11px}
+#room.compact #roomStatus {flex-basis:100%;order:4;margin:0}
+#room.compact .room-sky,#room.compact #roomClock,#room.compact #roomDate,#room.compact #roomSchedule,
+#room.compact #roomJourney:not(.show) {display:none}
+#room.compact .room-signal {display:flex;align-items:center;justify-content:center;gap:5px;height:86px}
+#room.compact .room-signal i {display:block;width:4px;height:9px;background:var(--gold);border-radius:8px}
+#room.compact .room-signal i:nth-child(even) {height:22px}
+#room.compact .room-signal i:is(:nth-child(3),:nth-child(7)) {height:40px}
+#room.compact .room-signal i:nth-child(5) {height:56px}
+#room.compact:has(#roomStatus.on) .room-signal i {background:#a5edd5}
+#room.compact .room-controls,#room.compact .room-shortcuts,#room.compact #roomActions {justify-content:center}
+#room.compact #roomHeard,#room.compact #roomAnswer {text-align:center}
+#room.compact #roomAnswer {font-size:24px;min-height:2.6em}
+#room.compact #roomAsk,#room.compact .room-side>section {backdrop-filter:none}
+#room.compact #roomAsk {margin-top:16px}
+#room.compact:has(#roomBoardPanel:not([hidden])) :is(.room-signal,#roomHeard) {display:none}
+#room.compact:has(#roomBoardPanel:not([hidden])) #roomAnswer {min-height:0;margin-top:12px}
+#room.compact #roomBoardPanel .room-entry {grid-template-columns:52px 1fr}
+#room.compact #roomBoardPanel .room-entry small {float:right;margin-left:6px}
+#room.compact .room-side {margin-top:16px}
+#roomOptions #roomAI button {margin-bottom:5px}
+@media (max-height:620px) {#room.compact .room-signal {height:60px}}

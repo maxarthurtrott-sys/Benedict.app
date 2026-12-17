@@ -30,6 +30,7 @@ test("buses retain direction on follow-up and distinguish timetables from live e
   const home = busQuery("next bus home");
   assert.equal(home.home,true);
   assert.equal(busQuery("the next one",home).home,true);
+  assert.equal(busQuery("with about the next one",home).skip,true);
   assert.equal(busQuery("what about tomorrow",home).tomorrow,true);
   const journey = {
     start:new Date(2026,11,31,7,30).toISOString(), arrival:new Date(2026,11,31,8),

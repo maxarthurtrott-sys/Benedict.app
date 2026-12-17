@@ -7,7 +7,6 @@ from pathlib import Path
 import re
 import time
 import wave
-import webbrowser
 from datetime import datetime, timezone
 from urllib.parse import quote
 
@@ -15,6 +14,8 @@ from aiohttp import web, WSMsgType
 import requests
 
 import accounts
+import device
+import ollama
 import transit
 from start import MODEL, RUNTIME
 
@@ -44,6 +45,11 @@ async def asset(request):
     name = request.match_info["path"] or "index.html"
     if name not in FILES:
         raise web.HTTPNotFound()
+    if name == "manifest.json":
+        manifest = json.loads((ROOT / name).read_text(encoding="utf-8"))
+        manifest.update(name="Benedict Room", short_name="Benedict", start_url="/#room",
+                        orientation="any", description="Voice assistant and Pardubice departures")
+        return web.json_response(manifest, content_type="application/manifest+json")
     response = web.FileResponse(ROOT / name)
     if name.endswith(".js"):  # Windows MIME registry can label modules text/plain.
         response.content_type = "text/javascript"
@@ -52,15 +58,21 @@ async def asset(request):
 
 class Speech:
     def __init__(self, models):
-        from vosk import Model, KaldiRecognizer, SetLogLevel
-        from piper_tts import PiperVoice
-        SetLogLevel(-1)
-        self.model = Model(str(models / MODEL))
-        self.recognizer = KaldiRecognizer
-        self.voice = PiperVoice.load(models / "northern.onnx")
+        self.models = models
+        self.model = self.voice = None
         self.lock = asyncio.Lock()
 
+    def listener(self):
+        from vosk import Model, KaldiRecognizer, SetLogLevel
+        if self.model is None:
+            SetLogLevel(-1)
+            self.model = Model(str(self.models / MODEL))
+        return KaldiRecognizer(self.model, 16000)
+
     def wav(self, text):
+        if self.voice is None:
+            from piper_tts import PiperVoice
+            self.voice = PiperVoice.load(self.models / "northern.onnx")
         output = io.BytesIO()
         with wave.open(output, "wb") as file:
             self.voice.synthesize_wav(text, file)
@@ -77,7 +89,7 @@ class Speech:
     async def listen(self, request):
         socket = web.WebSocketResponse(max_msg_size=16384, heartbeat=20)
         await socket.prepare(request)
-        recognizer = self.recognizer(self.model, 16000)
+        recognizer = await asyncio.to_thread(self.listener)
         async for message in socket:
             if message.type == WSMsgType.TEXT and message.data == "reset":
                 recognizer.Reset()
@@ -122,34 +134,29 @@ def lookup(topic):
     return {"text": summary.json().get("extract", "")[:600], "url": "https://en.wikipedia.org/wiki/" + key}
 
 
-def chat(model, messages):
-    # Text-only. No tools, no account data, no instructions to execute.
-    result = requests.post("http://127.0.0.1:11434/api/chat", json={
-        "model": model, "stream": False, "options": {"num_predict": 140},
-        "messages": [{"role": "system", "content": "You are Benedict. Reply in two short, spoken sentences. "
-                      "You cannot check live information, access accounts or perform actions."}, *messages]
-    }, timeout=50)
-    result.raise_for_status()
-    return result.json()["message"]["content"][:900]
-
-
 def dispatch(action, data, model):
     if action == "status":
-        return {"sources": accounts.connected(), "chat": bool(model)}
+        connection = model or ollama.load()
+        return {"sources": accounts.connected(), "chat": bool(connection), "ollama": connection,
+                "fixedModel": bool(model), "calendarMode": accounts.calendar_mode()}
+    if action == "ollama" and not model:
+        return ollama.configure(data)
+    if action == "departures" and len(data.get("stop", "")) <= 300:
+        return transit.departures(data.get("stop"), int(time.time() * 1000))
     if action == "feed":
         return google_feed(data["url"])
     if action == "stops" and 2 <= len(data["name"]) <= 120:
-        return transit.stops(data["name"])
+        return transit.stops(data["name"], bool(data.get("pardubice")))
     if action == "buses" and all(0 < len(data[k]) <= 300 for k in ("from", "to")):
         after = int(data["after"])
         if time.time() - 90 < after / 1000 < time.time() + 2 * 86400:
             return transit.buses(data["from"], data["to"], after)
     if action == "lookup" and 1 <= len(data["topic"]) <= 180:
         return lookup(data["topic"])
-    if action == "chat" and model:
+    if action == "chat" and (connection := model or ollama.load()):
         history = data["messages"][-5:]
         if all(m["role"] in ("user", "assistant") and len(m["content"]) <= 1000 for m in history):
-            return chat(model, [{"role": m["role"], "content": m["content"]} for m in history])
+            return ollama.chat(connection, [{"role": m["role"], "content": m["content"]} for m in history])
     if action in accounts.connected():
         return accounts.read(action)
     if action == "event" and "calendar" in accounts.connected():
@@ -175,6 +182,7 @@ def make_app(speech, model=None):
             return web.json_response({"error": "Source unavailable"}, status=502)
 
     app = web.Application(middlewares=[guard], client_max_size=16 * 1024)
+    app.router.add_get("/api/awake", device.IdleGuard().handle)
     app.router.add_get("/api/listen", speech.listen)
     app.router.add_post("/api/speak", speech.speak)
     app.router.add_post("/api/{action}", api)
@@ -188,12 +196,22 @@ if __name__ == "__main__":
     parser.add_argument("--ollama", metavar="MODEL", help="Name of an already installed local Ollama model")
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
-    print("Loading the offline speech models…", flush=True)
-    application = make_app(Speech(args.models), args.ollama)
+    if not args.no_browser:
+        # A second launch should reopen the app, not start another listener.
+        with requests.Session() as session:
+            session.trust_env = False
+            try:
+                running = session.get(ORIGIN + "/manifest.json", timeout=1, allow_redirects=False)
+                if running.json().get("name") == "Benedict Room":
+                    device.launch(ORIGIN + "/#room")
+                    raise SystemExit(0)
+            except (requests.RequestException, ValueError, AttributeError):
+                pass
+    application = make_app(Speech(args.models), ollama.target("127.0.0.1", args.ollama) if args.ollama else None)
 
     def ready(_):
         print("Open " + ORIGIN + "/#room to use Benedict. Press Ctrl+C here to quit.", flush=True)
         if not args.no_browser:
-            webbrowser.open(ORIGIN + "/#room")
+            device.launch(ORIGIN + "/#room")
 
     web.run_app(application, host="127.0.0.1", port=8765, access_log=None, print=ready)
