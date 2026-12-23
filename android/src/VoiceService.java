@@ -1,0 +1,331 @@
+package app.benedict.voice;
+
+import android.app.*;
+import android.content.*;
+import android.media.*;
+import android.os.*;
+import android.speech.tts.*;
+import org.vosk.Model;
+import org.vosk.Recognizer;
+import org.json.JSONObject;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.time.*;
+import java.time.format.DateTimeFormatter;
+import java.util.zip.*;
+
+public final class VoiceService extends Service {
+    static final String STOP = "app.benedict.voice.STOP";
+    static final String CHANNEL = "listening";
+    static final int NOTICE = 17;
+    final class Local extends Binder { VoiceService get() { return VoiceService.this; } }
+    final Local binder = new Local();
+    @Override public IBinder onBind(Intent intent) { return binder; }
+
+    Assistant assistant;
+    Runnable actor;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final ExecutorService commands = Executors.newSingleThreadExecutor();
+    private final ExecutorService recording = Executors.newSingleThreadExecutor();
+    private TextToSpeech speaker;
+    private PowerManager.WakeLock cpu;
+    private volatile int session;
+    private volatile boolean paused;
+    private volatile long resumeAfter;
+    boolean listening, ready, busy, speaking, voiceReady, voiceChecked;
+    private int turn;
+    private long followUntil, alarm;
+    String question = "", reply = "What can I help with?";
+    private boolean destroyed;
+
+    void render() { if (actor!=null) actor.run(); }
+    String state() {
+        if (busy) return "Checking…";
+        if (speaking) return "Speaking";
+        if (!listening) return "Microphone off";
+        if (!ready) return "Loading offline voice…";
+        if (SystemClock.elapsedRealtime()<followUntil) return "Listening for a follow-up";
+        return "Say “Hey Benedict”";
+    }
+
+    @Override public void onCreate() {
+        super.onCreate();
+        assistant = new Assistant(this);
+        NotificationChannel channel = new NotificationChannel(CHANNEL,"Voice listening",NotificationManager.IMPORTANCE_LOW);
+        channel.setDescription("Shows when the room microphone is active and lets you stop it.");
+        getSystemService(NotificationManager.class).createNotificationChannel(channel);
+        cpu = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Benedict:Voice");
+        cpu.setReferenceCounted(false);
+        speaker = new TextToSpeech(this, status -> ui.post(() -> {
+            if (destroyed) return;
+            voiceChecked = true;
+            if (status==TextToSpeech.SUCCESS) {
+                try {
+                    int available = speaker.setLanguage(Locale.UK);
+                    if (available<0) available=speaker.setLanguage(Locale.US);
+                    Voice local = speaker.getVoice();
+                    Set<Voice> voices = speaker.getVoices();
+                    if (voices!=null && (local==null || local.isNetworkConnectionRequired() || !local.getLocale().getLanguage().equals("en"))) {
+                        for (Voice v : voices) {
+                            if (!v.isNetworkConnectionRequired() && "en".equals(v.getLocale().getLanguage())) {
+                                speaker.setVoice(v); break;
+                            }
+                        }
+                    }
+                    Voice selected = speaker.getVoice();
+                    voiceReady = selected!=null && !selected.isNetworkConnectionRequired()
+                            && "en".equals(selected.getLocale().getLanguage());
+                    speaker.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                        @Override public void onStart(String id) {}
+                        @Override public void onDone(String id) { ended(id,false); }
+                        @Override public void onError(String id) { ended(id,true); }
+                    });
+                } catch (RuntimeException missing) { voiceReady=false; }
+            }
+            render();
+        }));
+        ui.post(tick);
+    }
+
+    @Override public int onStartCommand(Intent intent,int flags,int id) {
+        if (intent==null || STOP.equals(intent.getAction())) { stopListening(); return START_NOT_STICKY; }
+        if (listening) return START_NOT_STICKY;
+        try {
+            PendingIntent show = PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE);
+            PendingIntent stop = PendingIntent.getService(this,1,new Intent(this,VoiceService.class).setAction(STOP),PendingIntent.FLAG_IMMUTABLE);
+            Notification notification = new Notification.Builder(this,CHANNEL)
+                    .setSmallIcon(R.drawable.wave).setContentTitle("Benedict is listening")
+                    .setContentText("Voice runs on this phone. Tap Stop to release the microphone.")
+                    .setContentIntent(show).setOngoing(true).setOnlyAlertOnce(true)
+                    .addAction(new Notification.Action.Builder(R.drawable.wave,"Stop",stop).build()).build();
+            startForeground(NOTICE,notification);
+            cpu.acquire();
+            int idNow = ++session;
+            listening = true;
+            ready = false;
+            render();
+            recording.execute(() -> listen(idNow));
+        } catch (RuntimeException e) {
+            stopListening();
+            reply = "Allow the microphone and start listening from the open app.";
+            render();
+        }
+        return START_NOT_STICKY;
+    }
+
+    void stopListening() {
+        ++session;
+        listening = ready = false;
+        silence();
+        assistant.clearFollowups();
+        if (cpu.isHeld()) cpu.release();
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        stopSelf();
+        render();
+    }
+
+    private File unpack() throws IOException {
+        File root = new File(getFilesDir(),"speech-015");
+        File done = new File(root,"complete");
+        if (done.isFile()) return root;
+        byte[] buffer = new byte[32768];
+        try (ZipInputStream zip = new ZipInputStream(getAssets().open("model.zip"))) {
+            ZipEntry entry;
+            while ((entry = zip.getNextEntry())!=null) {
+                if (entry.isDirectory()) continue;
+                String name = entry.getName();
+                File target = new File(root,name.substring(name.indexOf('/')+1));
+                if (!target.getCanonicalPath().startsWith(root.getCanonicalPath()+File.separator)) throw new IOException();
+                File parent = target.getParentFile();
+                if (parent!=null && !parent.isDirectory() && !parent.mkdirs()) throw new IOException();
+                try (FileOutputStream stream = new FileOutputStream(target)) {
+                    int len;
+                    while ((len=zip.read(buffer))>0) stream.write(buffer,0,len);
+                }
+            }
+        }
+        if (!done.createNewFile()) throw new IOException();
+        return root;
+    }
+
+    private void listen(int id) {
+        Model model=null;
+        Recognizer recognizer=null;
+        AudioRecord mic=null;
+        String error="Could not load the speech model. Check free space and restart.";
+        try {
+            String path = unpack().getAbsolutePath();
+            if (session!=id) return;
+            model = new Model(path);
+            recognizer = new Recognizer(model,16000f);
+            if (session!=id) return;
+            error = "Could not open the microphone. Close other recording apps and try again.";
+            int size = AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
+            mic = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,16000,
+                    AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(16000,size*2));
+            mic.startRecording();
+            if (mic.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING) throw new IOException();
+            ui.post(() -> { if (id==session) { ready=true; render(); } });
+            short[] samples = new short[1600];
+            int tail=0;
+            ArrayDeque<short[]> lead = new ArrayDeque<>();
+            boolean reset=false;
+            while (session==id) {
+                int count=mic.read(samples,0,samples.length);
+                if (count<=0) throw new IOException();
+                if (paused || SystemClock.elapsedRealtime()<resumeAfter) {
+                    if (!reset) { recognizer.reset(); lead.clear(); tail=0; reset=true; }
+                    continue;
+                }
+                reset=false;
+                for (int i=0; i<count; i++) if (Math.abs(samples[i])>105) { tail=19; break; }
+                if (tail==0) {
+                    lead.add(Arrays.copyOf(samples,count));
+                    if (lead.size()>3) lead.removeFirst();
+                    continue;
+                }
+                tail--;
+                while (!lead.isEmpty()) {
+                    short[] previous=lead.removeFirst();
+                    recognizer.acceptWaveForm(previous,previous.length);
+                }
+                if (recognizer.acceptWaveForm(samples,count)) {
+                    String raw=new JSONObject(recognizer.getResult()).optString("text");
+                    if (!raw.isEmpty()) ui.post(() -> heard(id,raw));
+                }
+            }
+        } catch (Exception | LinkageError failure) {
+            String reason=error;
+            ui.post(() -> { if (session==id) { stopListening(); reply=reason; render(); } });
+        } finally {
+            if (mic!=null) {
+                try { mic.stop(); } catch (RuntimeException ignored) {}
+                mic.release();
+            }
+            if (recognizer!=null) recognizer.close();
+            if (model!=null) model.close();
+        }
+    }
+
+    private void heard(int id,String raw) {
+        long now=SystemClock.elapsedRealtime();
+        if (id!=session || paused || now<resumeAfter) return;
+        String command=Assistant.heard(raw,now<followUntil);
+        if (command!=null) ask(command);
+    }
+
+    void ask(String raw) {
+        String q=raw.trim().toLowerCase(Locale.ENGLISH).replaceAll("[?!.]+$","");
+        if (q.matches("mute|stop listening|mute microphone")) {
+            stopListening();
+            reply="Microphone off.";
+            render();
+            return;
+        }
+        if (busy) return;
+        if (q.contains("timer")) {
+            if (q.contains("cancel") || q.contains("stop")) {
+                alarm=0; announce("Timer cancelled."); return;
+            }
+            int minutes=Assistant.minutes(q);
+            if (minutes<1 || minutes>180) { announce("Try a timer for five minutes."); return; }
+            alarm=SystemClock.elapsedRealtime()+minutes*60000L;
+            announce("Timer set for "+minutes+" minutes. Keep listening on or leave the app open.");
+            return;
+        }
+        run(raw, false);
+    }
+
+    private void run(String raw, boolean scheduled) {
+        silence();
+        int id=turn;
+        paused=busy=true;
+        question=scheduled ? "Morning briefing" : (raw.isEmpty()?"Hey Benedict":raw);
+        reply="One moment…";
+        render();
+        commands.execute(() -> {
+            String result;
+            try { result=assistant.answer(raw); }
+            catch (Exception e) { result="I couldn't check that right now. Check your connection or the saved settings."; }
+            String text=result;
+            ui.post(() -> { if (id==turn && !destroyed) say(id,text,!scheduled); });
+        });
+    }
+
+    void silence() {
+        ++turn;
+        if (speaker!=null) speaker.stop();
+        followUntil=0;
+        resumeAfter=SystemClock.elapsedRealtime()+300;
+        paused=speaking=busy=false;
+        render();
+    }
+
+    private void announce(String text) {
+        silence();
+        question="Benedict";
+        say(turn,text,false);
+    }
+
+    private void say(int id,String text,boolean follow) {
+        busy=false;
+        reply=text.length()>2000 ? text.substring(0,2000) : text;
+        speaking=paused=true;
+        render();
+        String key=id+(follow?":f":":s");
+        if (!voiceReady || speaker.speak(reply,TextToSpeech.QUEUE_FLUSH,null,key)==TextToSpeech.ERROR) {
+            finish(id,follow);
+        } else {
+            ui.postDelayed(() -> { if (turn==id && speaking) { speaker.stop(); finish(id,false); } },100000);
+        }
+    }
+
+    private void ended(String token,boolean failed) {
+        ui.post(() -> {
+            if (token==null || !token.startsWith(turn+":") || !speaking) return;
+            if (failed) voiceReady=false;
+            finish(turn,token.endsWith(":f"));
+        });
+    }
+
+    private void finish(int id,boolean follow) {
+        if (id!=turn) return;
+        resumeAfter=SystemClock.elapsedRealtime()+380;
+        followUntil=follow && listening ? resumeAfter+10000 : 0;
+        speaking=paused=false;
+        render();
+        if (followUntil>0) ui.postDelayed(this::render,10600);
+    }
+
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            if (destroyed) return;
+            SharedPreferences p=assistant.prefs;
+            LocalDateTime now=LocalDateTime.now();
+            String today=now.toLocalDate().toString();
+            if (!speaking && !busy) {
+                if (alarm>0 && SystemClock.elapsedRealtime()>=alarm) {
+                    alarm=0; announce("Time's up.");
+                } else if (p.getBoolean("morning",false) &&
+                        now.format(DateTimeFormatter.ofPattern("HH:mm")).equals(p.getString("at","07:00")) &&
+                        !today.equals(p.getString("lastDay","")) && (actor!=null || listening)) {
+                    p.edit().putString("lastDay",today).apply();
+                    VoiceService.this.run("Read my briefing",true);
+                }
+            }
+            ui.postDelayed(this,alarm>0 ? 1000 : 10000);
+        }
+    };
+
+    @Override public void onDestroy() {
+        destroyed=true;
+        ++session; ++turn;
+        ui.removeCallbacksAndMessages(null);
+        if (speaker!=null) { speaker.stop(); speaker.shutdown(); }
+        if (cpu.isHeld()) cpu.release();
+        commands.shutdownNow();
+        recording.shutdownNow();
+        super.onDestroy();
+    }
+}
