@@ -156,6 +156,9 @@
           </label>
           <label>Title <input name="title" placeholder="Math chapter 4" maxlength="160" required /></label>
           <label id="schoolDateLabel">Test date <input name="date" type="date" required /></label>
+          <label>Study notes <textarea name="notes" rows="3" maxlength="20000" placeholder="Paste material for flashcards"></textarea></label>
+          <label>Extract study notes from a PDF <input id="studyPdf" type="file" accept=".pdf,application/pdf" /></label>
+          <p id="studyPdfStatus" role="status"></p>
           <button class="assistant-button" id="saveSchool" type="submit">Add item</button>
           <button class="assistant-button hidden" id="cancelSchoolEdit" type="button">Cancel edit</button>
         </form>
@@ -188,6 +191,10 @@
         <div id="trackerList" class="tracker-list"></div>
         <button id="addTrackerBtn" class="add-tracker-btn">+ New tracker</button>
       </section>
+      <section id="homeLinks" class="hidden">
+        <h2 class="section-label">Links from Benedict Voice</h2>
+        <ul id="homeInbox"></ul>
+      </section>
     </main>
 
     <!-- Settings overlay -->
@@ -197,7 +204,7 @@
           <h1>Settings</h1>
           <button id="closeSettings" class="icon-btn">✕</button>
         </div>
-        <p class="sub">Stored only on this device (localStorage) — sent directly to the services you point at, nowhere else.</p>
+        <p class="sub">Settings are saved on this device. Connected services receive the data needed for their features.</p>
 
         <section>
           <h2>Weather</h2>
@@ -270,8 +277,20 @@
         </section>
 
         <section>
+          <h2>Benedict Voice sync</h2>
+          <p class="hint">Share school items, attached study text and tasks with your bedroom device. Links from the bedroom appear at the bottom of the main app. Use this phone as the source for edits.</p>
+          <label for="homeUrl">Home bridge deployment URL</label>
+          <input id="homeUrl" type="url" autocomplete="off" placeholder="https://script.google.com/macros/s/…/exec" />
+          <label for="homeKey">Home key</label>
+          <input id="homeKey" type="password" autocomplete="off" />
+          <button id="homeConnect" class="tracker-btn" type="button">Connect and sync</button>
+          <button id="homeDisconnect" class="tracker-btn" type="button">Disconnect</button>
+          <p id="homeSyncStatus" role="status"></p>
+        </section>
+
+        <section>
           <h2>Backup</h2>
-          <p class="hint">Your data lives only on this device. Export a file now and then; Import restores everything after a reinstall. The file contains your API keys, so keep it private.</p>
+          <p class="hint">Export a backup to restore your local data after a reinstall. Keep the file private because it contains API keys.</p>
           <button id="exportBtn" type="button" class="tracker-btn">Export backup</button>
           <button id="importBtn" type="button" class="tracker-btn">Import backup</button>
           <input id="importFile" type="file" accept="application/json" hidden />

@@ -15,6 +15,12 @@ import java.time.format.DateTimeFormatter;
 final class Assistant {
     private final Context app;
     final SharedPreferences prefs;
+    final HomeSync homeSync;
+    final Teams teams;
+    final OnlineBrief online;
+    final Study study=new Study();
+    String linkUrl="", linkTitle="";
+    private String previousLink="", previousTitle="";
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm");
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("EEE d MMM",Locale.ENGLISH);
     private static final Pattern WAKE = Pattern.compile("^(?:(?:hey|hi|i|a|okay|ok|hello)\\s+)?benedict\\b[,\\s]*",Pattern.CASE_INSENSITIVE);
@@ -28,6 +34,9 @@ final class Assistant {
     Assistant(Context app) {
         this.app = app;
         prefs = app.getSharedPreferences("benedict",Context.MODE_PRIVATE);
+        homeSync=new HomeSync(prefs);
+        teams=new Teams(prefs);
+        online=new OnlineBrief(prefs);
     }
 
     static String heard(String raw, boolean follow) {
@@ -93,8 +102,15 @@ final class Assistant {
         return new JSONArray(prefs.getString(key,"[]"));
     }
 
+    private JSONArray available(boolean school) throws JSONException {
+        String key=school ? "school" : "tasks";
+        JSONArray shared=list(school ? "syncedSchool" : "syncedTasks");
+        if (school) shared=HomeSync.merge(shared,list("teamsItems"));
+        return HomeSync.merge(list(key),shared);
+    }
+
     private String items(boolean school, String filter) throws JSONException {
-        JSONArray array = list(school ? "school" : "tasks");
+        JSONArray array = available(school);
         List<String> result = new ArrayList<>();
         LocalDate today = LocalDate.now();
         for (int i=0; i<array.length() && result.size()<5; i++) {
@@ -104,7 +120,8 @@ final class Assistant {
             String date = item.optString(school ? "date":"due","");
             if (title.isEmpty()) continue;
             if (!date.isEmpty()) {
-                LocalDate due = LocalDate.parse(date);
+                LocalDate due;
+                try { due=LocalDate.parse(date); } catch(DateTimeException invalid) { continue; }
                 if (school && ((due.isBefore(today) && item.optString("type").equals("test")) ||
                         (filter.isEmpty() && due.isAfter(today.plusDays(7))))) continue;
                 if (!filter.isEmpty() && !filter.equals(day(due))) continue;
@@ -173,14 +190,125 @@ final class Assistant {
                 "From " + Network.shortName(station) + ". " + String.join(" ",routes.subList(0,index+1));
     }
 
+    void refresh() {
+        try { homeSync.refresh(false); } catch (Exception unavailable) {}
+        try { teams.refresh(false); } catch (Exception unavailable) {}
+    }
+
+    private String studyTarget() throws Exception {
+        JSONArray items=available(true);
+        LocalDate today=LocalDate.now();
+        JSONObject first=null;
+        LocalDate firstDate=null;
+        for (int i=0;i<items.length();i++) {
+            JSONObject item=items.getJSONObject(i);
+            if (item.optBoolean("done")) continue;
+            LocalDate date;
+            try { date=LocalDate.parse(item.optString("date")); } catch(DateTimeException invalid) { continue; }
+            if (date.isBefore(today) || date.isAfter(today.plusDays(2)) || firstDate!=null && date.isAfter(firstDate)) continue;
+            first=item;
+            firstDate=date;
+        }
+        if (first==null) return "";
+        String title=first.optString("title");
+        return "Study reminder. "+title+" is due "+day(firstDate)+"."+
+                (first.optString("notes").isEmpty() ? "" : " Ask me to quiz you on "+title+".");
+    }
+
+    private String quiz(String topic) throws Exception {
+        JSONArray items=available(true);
+        List<JSONObject> sources=new ArrayList<>();
+        for (int i=0;i<items.length();i++) {
+            JSONObject item=items.getJSONObject(i);
+            String title=item.optString("title").toLowerCase(Locale.ROOT);
+            if (!item.optBoolean("done") && !item.optString("notes").isEmpty() &&
+                    (topic.isEmpty() || title.contains(topic))) sources.add(item);
+        }
+        if (sources.isEmpty()) return "Add study notes to the school item in Benedict or ask for a different subject.";
+        if (sources.size()>1) return "Name one item to quiz on. For example, "+sources.get(0).optString("title")+".";
+        String notes=sources.get(0).getString("notes");
+        String host=prefs.getString("pi","");
+        if (!host.isEmpty()) {
+            try {
+                JSONArray generated=Network.flashcards(host,prefs.getString("model",""),notes.substring(0,Math.min(9000,notes.length())));
+                if (generated.length()>0) return study.start(generated);
+            } catch (Exception unavailable) {}
+        }
+        return study.start(Study.fromNotes(notes));
+    }
+
+    private String result(OnlineBrief.Result result) {
+        if (!result.url.isEmpty()) {
+            linkUrl=previousLink=result.url;
+            linkTitle=previousTitle=result.title;
+        }
+        return result.text;
+    }
+
+    String briefing(String requested) throws Exception {
+        linkUrl=linkTitle="";
+        if (requested.equals("study")) return studyTarget();
+        LocalDate date=LocalDate.now();
+        LocalTime time=LocalTime.now();
+        String period=Routine.period(time);
+        boolean weekend=Routine.weekend(date);
+        String report="Hello. Good "+period+". It's "+date.format(DAY)+" at "+time.format(CLOCK)+". ";
+        if (requested.equals("evening") || period.equals("evening")) {
+            report+=calendar(true)+" "+items(true,"tomorrow")+" "+items(false,"tomorrow");
+        } else {
+            report+=calendar(false)+" "+items(true,"")+" "+items(false,"");
+        }
+        if (prefs.getBoolean("commute",false) && !weekend && period.equals("morning")) {
+            try { report+=" "+bus("bus to school"); } catch (Exception unavailable) { report+=" Bus times are unavailable."; }
+        }
+        if (prefs.getBoolean("briefWeather",true)) {
+            try { report+=" "+online.weather(period.equals("evening")).text; }
+            catch (Exception unavailable) { report+=" Weather is unavailable right now."; }
+        }
+        if (weekend && prefs.getBoolean("briefNews",true) && !period.equals("evening")) {
+            try { report+=" "+OnlineBrief.headlines().text; }
+            catch (Exception unavailable) { report+=" Headlines are unavailable right now."; }
+        }
+        return report.trim();
+    }
+
     String answer(String phrase) throws Exception {
+        linkUrl=linkTitle="";
         String q = phrase.toLowerCase(Locale.ENGLISH).trim().replaceAll("[.?!]+$","");
         if (q.isEmpty() || q.matches("hello|hi|hey")) return "Hello. How can I help?";
+        if (q.matches("(?:send|share)(?: the| that| this| last)? link(?: to (?:my )?phone)?")) {
+            if (previousLink.isEmpty()) return "Find a link first.";
+            linkUrl=previousLink; linkTitle=previousTitle;
+            return homeSync.send(previousTitle,previousLink) ? "Sent to your Benedict app." : "Connect Home sync in Settings to send links to your phone.";
+        }
+        if (q.matches("sync(?: home| school| teams)?(?: now)?")) {
+            List<String> results=new ArrayList<>();
+            if (prefs.contains("homeBridge")) {
+                try { if (homeSync.refresh(true)) results.add("Benedict synced."); }
+                catch (Exception unavailable) { results.add("Benedict sync failed."); }
+            }
+            if (prefs.contains("teamsRefresh")) {
+                try { if (teams.refresh(true)) results.add("Teams assignments updated."); }
+                catch (Exception unavailable) { results.add("Could not update Teams. Check the school connection in Settings."); }
+            }
+            return results.isEmpty()?"Connect Benedict or Teams in Settings first.":String.join(" ",results);
+        }
+        String studyReply=study.command(q);
+        if (studyReply!=null) return studyReply;
+        Matcher quiz=Pattern.compile("^(?:quiz me|make (?:me )?(?:some )?flashcards|start (?:a )?quiz)(?: (?:on|for|about) (.+))?$").matcher(q);
+        if (quiz.matches()) return quiz(quiz.group(1)==null?"":quiz.group(1));
         if (q.matches("confirm|yes|save|cancel|no|never mind")) {
             JSONObject proposal = draft;
             draft = null;
             if (proposal==null || expires.isBefore(Instant.now())) return "Nothing is waiting for confirmation.";
             if (q.matches("cancel|no|never mind")) return "Cancelled.";
+            if (proposal.has("event")) {
+                long id=proposal.getLong("calendarId");
+                try {
+                    return CalendarWrite.save(app,id,proposal) ? "Added "+proposal.getString("event")+" to your calendar."
+                            : "The writable calendar is unavailable or the event time passed. Check Settings and try again.";
+                } catch (IllegalArgumentException invalid) { return invalid.getMessage(); }
+            }
             String key = proposal.has("title") ? "school" : "tasks";
             synchronized (this) {
                 JSONArray entries = list(key);
@@ -201,6 +329,20 @@ final class Assistant {
             return "Saved in "+key+" on this phone.";
         }
         draft = null;
+        if (q.matches("^(?:schedule|create (?:(?:a )?calendar |an )?event|add (?:(?:a )?calendar |an )?event|add to (?:my )?calendar|(?:add|put) .+ (?:to|on|in) (?:my |the )?calendar).*")) {
+            long id=prefs.getLong("calendarId",-1);
+            String calendar=CalendarWrite.writable(app).get(id);
+            if (calendar==null) return "Choose a writable calendar in Benedict Settings first.";
+            String spoken=phrase.trim().replaceFirst("(?i)^add to (?:my )?calendar ","add calendar event ").replaceFirst("[?!]+$","");
+            try {
+                JSONObject proposal=CalendarWrite.parse(spoken,LocalDateTime.now()).put("calendarId",id);
+                expires=Instant.now().plusSeconds(45);
+                draft=proposal;
+                return "Add "+proposal.getString("event")+" on "+proposal.getString("label")+" to "+calendar+"? Say confirm or cancel.";
+            } catch (IllegalArgumentException | DateTimeException invalid) {
+                return invalid instanceof DateTimeException ? "Choose a valid date and clock time." : invalid.getMessage();
+            }
+        }
         Matcher done = Pattern.compile("^(?:mark |complete |finish )(?:the )?(?:task )?(.+?)(?: as done| done| complete)?$").matcher(q);
         if (done.matches()) {
             List<JSONObject> matches=new ArrayList<>();
@@ -232,19 +374,37 @@ final class Assistant {
                             LocalDate.now().plusDays(date.equals("tomorrow")?1:0).toString());
             return "Save "+title+(date==null?"":" for "+date)+"? Say confirm or cancel.";
         }
-        if (q.matches(".*\\b(briefing|brief me|good morning|start my day)\\b.*")) {
-            String report = "Hello. Good "+(LocalTime.now().getHour()<12?"morning":LocalTime.now().getHour()<18?"afternoon":"evening")
-                    +". It's "+LocalTime.now().format(CLOCK)+". "+calendar(false)+" "+items(true,"")+" "+items(false,"");
-            if (prefs.getBoolean("commute",false) && LocalDate.now().getDayOfWeek().getValue()<=5 && LocalTime.now().getHour()<12) {
-                try { report += " "+bus("bus to school"); } catch (Exception e) { report+=" Bus times are unavailable."; }
-            }
-            return report.trim();
-        }
+        if (q.matches(".*\\b(briefing|brief me|good morning|start my day)\\b.*"))
+            return briefing(q.contains("evening")?"evening":"");
+        Matcher search=Pattern.compile("^(?:search(?: the web)?(?: for)?|look up|find online) (.+)$").matcher(q);
+        if (search.matches()) return result(online.search(search.group(1)));
+        if (q.matches(".*\\b(weather|forecast)\\b.*")) return result(online.weather(q.contains("tomorrow")));
+        if (q.matches(".*\\b(headlines|top stories|news)\\b.*")) return result(OnlineBrief.headlines());
+        if (q.matches(".*\\b(?:(?:my|the) ski resort|ski area report|lift status|snow report)\\b.*"))
+            return result(online.skiStatus());
+        if (q.matches(".*\\b(ski resort|ski area|ski lifts|ski slopes)\\b.*"))
+            return result(online.search(q+" official lift conditions"));
+        Matcher distance=Pattern.compile("^(?:how far (?:is it |is |away is )?to |(?:driving )?distance to |how far (?:away )?is )(.+?)(?: away)?$").matcher(q);
+        if (distance.matches()) return result(online.distance(distance.group(1)));
         if (q.matches(".*\\b(bus|buses|departures?|trolleybus|next one|another one|ride home|get home)\\b.*"))
             return bus(q);
         if (q.matches(".*\\b(what time|current time|the time|time is it)\\b.*") || q.equals("time"))
             return "It's "+LocalTime.now().format(CLOCK)+".";
         if (q.matches(".*\\b(today.s date|what day|what date)\\b.*")) return "It's "+LocalDate.now().format(DAY)+".";
+        if (q.matches(".*\\bteams\\b.*")) {
+            JSONArray assignments=list("teamsItems");
+            if (!prefs.contains("teamsRefresh")) return "Connect Teams in Settings first.";
+            if (assignments.length()==0) return "There are no Teams assignments in the last synced list.";
+            List<String> upcoming=new ArrayList<>();
+            for (int i=0;i<assignments.length() && upcoming.size()<5;i++) {
+                JSONObject item=assignments.getJSONObject(i);
+                LocalDate due=LocalDate.parse(item.getString("date"));
+                if (q.contains("today") && !due.equals(LocalDate.now()) ||
+                        q.contains("tomorrow") && !due.equals(LocalDate.now().plusDays(1))) continue;
+                upcoming.add(item.getString("title")+", "+day(due)+".");
+            }
+            return upcoming.isEmpty()?"No matching Teams assignments.":String.join(" ",upcoming);
+        }
         if (q.matches(".*\\b(calendar|next event|schedule|agenda|what.s next|what is next|what am i doing)\\b.*"))
             return calendar(q.contains("tomorrow"));
         boolean school = q.matches(".*\\b(school|study|homework|tests?|exams?|assignments?|due)\\b.*");

@@ -28,6 +28,10 @@ The calendar parser uses the bundled ICAL.js 2.2.1 library under the [Mozilla Pu
 - In **Stocks → Edit stock settings**, add your Finnhub key and enter one position per line, such as `AAPL, 2.5, 180`. Use shares and average cost per share in USD. The portfolio and briefing use available quotes to estimate unrealized gain or loss. Positions with unavailable quotes are excluded from totals.
 - After an update is deployed, reopen Benedict online. If a new version activates while Benedict is open, use **Reload app** when you're ready. Updates keep your saved data as long as you use the same site address. When publishing a new release, bump the cache version in `service-worker.js` so installed apps detect the release.
 
+## Benedict Voice at home
+
+Pair the Android bedside app with the main Benedict web app to share school items, study material and tasks. See the [Android download, commands and Home sync setup](android/README.md).
+
 ## Google Calendar live sync
 
 A Google Calendar secret iCal link can download successfully in the browser while cross-origin requests from Benedict fail. For automatic updates, you can run a small relay in your own Google account. It reads a single calendar feed URL that you configure.

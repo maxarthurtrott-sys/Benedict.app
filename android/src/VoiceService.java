@@ -12,7 +12,6 @@ import java.io.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.time.*;
-import java.time.format.DateTimeFormatter;
 import java.util.zip.*;
 
 public final class VoiceService extends Service {
@@ -27,6 +26,8 @@ public final class VoiceService extends Service {
     Runnable actor;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService commands = Executors.newSingleThreadExecutor();
+    private final ExecutorService updating = Executors.newSingleThreadExecutor();
+    private Future<?> background;
     private final ExecutorService recording = Executors.newSingleThreadExecutor();
     private TextToSpeech speaker;
     private PowerManager.WakeLock cpu;
@@ -36,7 +37,7 @@ public final class VoiceService extends Service {
     boolean listening, ready, busy, speaking, voiceReady, voiceChecked;
     private int turn;
     private long followUntil, alarm;
-    String question = "", reply = "What can I help with?", activeMic="";
+    String question = "", reply = "What can I help with?", activeMic="", linkUrl="", linkTitle="";
     private boolean destroyed;
 
     void render() { if (actor!=null) actor.run(); }
@@ -62,20 +63,8 @@ public final class VoiceService extends Service {
             voiceChecked = true;
             if (status==TextToSpeech.SUCCESS) {
                 try {
-                    int available = speaker.setLanguage(Locale.UK);
-                    if (available<0) available=speaker.setLanguage(Locale.US);
-                    Voice local = speaker.getVoice();
-                    Set<Voice> voices = speaker.getVoices();
-                    if (voices!=null && (local==null || local.isNetworkConnectionRequired() || !local.getLocale().getLanguage().equals("en"))) {
-                        for (Voice v : voices) {
-                            if (!v.isNetworkConnectionRequired() && "en".equals(v.getLocale().getLanguage())) {
-                                speaker.setVoice(v); break;
-                            }
-                        }
-                    }
-                    Voice selected = speaker.getVoice();
-                    voiceReady = selected!=null && !selected.isNetworkConnectionRequired()
-                            && "en".equals(selected.getLocale().getLanguage());
+                    speaker.setLanguage(Locale.UK);
+                    applyVoice();
                     speaker.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                         @Override public void onStart(String id) {}
                         @Override public void onDone(String id) { ended(id,false); }
@@ -86,6 +75,35 @@ public final class VoiceService extends Service {
             render();
         }));
         ui.post(tick);
+    }
+
+    List<Voice> voices() {
+        List<Voice> options=new ArrayList<>();
+        if (speaker==null || !voiceChecked) return options;
+        Set<Voice> available=speaker.getVoices();
+        if (available==null) return options;
+        for (Voice voice : available) {
+            if ("en".equals(voice.getLocale().getLanguage()) &&
+                    (voice.getFeatures()==null || !voice.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)))
+                options.add(voice);
+        }
+        options.sort(Comparator.comparing(Voice::isNetworkConnectionRequired)
+                .thenComparing(Comparator.comparingInt(Voice::getQuality).reversed()).thenComparing(Voice::getName));
+        return options;
+    }
+
+    void applyVoice() {
+        if (speaker==null) return;
+        String name=assistant.prefs.getString("voiceName","");
+        List<Voice> candidates=voices();
+        Voice chosen=null;
+        for (Voice candidate : candidates) {
+            if (candidate.getName().equals(name)) { chosen=candidate; break; }
+            if (chosen==null && !candidate.isNetworkConnectionRequired()) chosen=candidate;
+        }
+        voiceReady=chosen!=null && speaker.setVoice(chosen)==TextToSpeech.SUCCESS;
+        speaker.setSpeechRate(assistant.prefs.getFloat("speechRate",0.93f));
+        render();
     }
 
     @Override public int onStartCommand(Intent intent,int flags,int id) {
@@ -261,22 +279,30 @@ public final class VoiceService extends Service {
             announce("Timer set for "+minutes+" minutes. Keep listening on or leave the app open.");
             return;
         }
-        run(raw, false);
+        run(raw, "");
     }
 
-    private void run(String raw, boolean scheduled) {
+    private void run(String raw,String routine) {
         silence();
         int id=turn;
+        boolean scheduled=!routine.isEmpty();
         paused=busy=true;
-        question=scheduled ? "Morning briefing" : (raw.isEmpty()?"Hey Benedict":raw);
+        linkUrl=linkTitle="";
+        question=scheduled ? ("study".equals(routine)?"Study reminder":"Scheduled briefing") : (raw.isEmpty()?"Hey Benedict":raw);
         reply="One moment…";
         render();
         commands.execute(() -> {
             String result;
-            try { result=assistant.answer(raw); }
+            try { result=scheduled ? assistant.briefing(routine) : assistant.answer(raw); }
             catch (Exception e) { result="I couldn't check that right now. Check your connection or the saved settings."; }
-            String text=result;
-            ui.post(() -> { if (id==turn && !destroyed) say(id,text,!scheduled); });
+            String text=result, address=assistant.linkUrl, title=assistant.linkTitle;
+            ui.post(() -> {
+                if (id!=turn || destroyed) return;
+                linkUrl=address;
+                linkTitle=title;
+                if (text.isEmpty()) { question=""; reply="What can I help with?"; silence(); return; }
+                say(id,text,!scheduled);
+            });
         });
     }
 
@@ -319,10 +345,11 @@ public final class VoiceService extends Service {
     private void finish(int id,boolean follow) {
         if (id!=turn) return;
         resumeAfter=SystemClock.elapsedRealtime()+380;
-        followUntil=follow && listening ? resumeAfter+10000 : 0;
+        long window=assistant.study.active() ? 30000 : 10000;
+        followUntil=follow && listening ? resumeAfter+window : 0;
         speaking=paused=false;
         render();
-        if (followUntil>0) ui.postDelayed(this::render,10600);
+        if (followUntil>0) ui.postDelayed(this::render,window+600);
     }
 
     private final Runnable tick = new Runnable() {
@@ -331,14 +358,20 @@ public final class VoiceService extends Service {
             SharedPreferences p=assistant.prefs;
             LocalDateTime now=LocalDateTime.now();
             String today=now.toLocalDate().toString();
+            if ((actor!=null || listening) && (p.contains("homeBridge") || p.contains("teamsRefresh")) &&
+                    (background==null || background.isDone())) background=updating.submit(assistant::refresh);
             if (!speaking && !busy) {
                 if (alarm>0 && SystemClock.elapsedRealtime()>=alarm) {
                     alarm=0; announce("Time's up.");
-                } else if (p.getBoolean("morning",false) &&
-                        now.format(DateTimeFormatter.ofPattern("HH:mm")).equals(p.getString("at","07:00")) &&
-                        !today.equals(p.getString("lastDay","")) && (actor!=null || listening)) {
-                    p.edit().putString("lastDay",today).apply();
-                    VoiceService.this.run("Read my briefing",true);
+                } else if (actor!=null || listening) {
+                    String routine=Routine.due(now,p.getBoolean("morning",false),p.getString("at","07:00"),
+                            p.getString("weekendAt","09:00"),p.getBoolean("studyReminder",false),
+                            p.getString("studyAt","17:00"),p.getBoolean("evening",false),p.getString("eveningAt","20:00"));
+                    String last=routine.equals("morning")?"lastDay":"lastRoutine_"+routine;
+                    if (!routine.isEmpty() && !today.equals(p.getString(last,""))) {
+                        p.edit().putString(last,today).apply();
+                        VoiceService.this.run("",routine);
+                    }
                 }
             }
             ui.postDelayed(this,alarm>0 ? 1000 : 10000);
@@ -351,6 +384,7 @@ public final class VoiceService extends Service {
         ui.removeCallbacksAndMessages(null);
         if (speaker!=null) { speaker.stop(); speaker.shutdown(); }
         if (cpu.isHeld()) cpu.release();
+        updating.shutdownNow();
         commands.shutdownNow();
         recording.shutdownNow();
         super.onDestroy();

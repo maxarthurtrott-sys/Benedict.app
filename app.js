@@ -1,3 +1,4 @@
+import { initHomeSync, readStudyPdf } from "./home-sync.js";
 import { FILM_CHECKLIST_KEY, initFilmChecklist } from "./film-checklist.js";
 import { askBenedict, localDate, planDay, reminderCalendar } from "./planner.js";
 import { shippingOrders } from "./olven.js";
@@ -49,6 +50,8 @@ const els = {
 
 const settingsFields = ["weatherKey", "cityName", "icsUrl", "calendarSyncUrl", "homeStop", "newsTopics", "stocksApiKey", "stockSymbols", "stockHoldings"];
 
+let scheduleHomeSync = () => {};
+
 /* ---------- storage ---------- */
 function getSettings() {
   try {
@@ -83,6 +86,7 @@ function getTasks() {
 }
 function setTasks(tasks) {
   localStorage.setItem(TASKS_KEY, JSON.stringify(tasks));
+  scheduleHomeSync();
 }
 
 /* ---------- tabs ---------- */
@@ -1215,6 +1219,7 @@ function renderSchool() {
 
 function writeSchool(items) {
   localStorage.setItem(SCHOOL_KEY, JSON.stringify(items));
+  scheduleHomeSync();
   renderSchool();
 }
 
@@ -1225,6 +1230,7 @@ function updateSchoolDateLabel() {
 function resetSchoolForm() {
   schoolEditId = null;
   schoolForm.reset();
+  studyPdfStatus.textContent = "";
   updateSchoolDateLabel();
   saveSchool.textContent = "Add item";
   cancelSchoolEdit.classList.add("hidden");
@@ -1235,6 +1241,7 @@ function editSchool(item) {
   schoolForm.elements.type.value = item.type;
   schoolForm.elements.title.value = item.title;
   schoolForm.elements.date.value = item.date;
+  schoolForm.elements.notes.value = item.notes || "";
   updateSchoolDateLabel();
   saveSchool.textContent = "Save changes";
   cancelSchoolEdit.classList.remove("hidden");
@@ -1245,14 +1252,14 @@ schoolForm.elements.type.addEventListener("change", updateSchoolDateLabel);
 cancelSchoolEdit.addEventListener("click", resetSchoolForm);
 schoolForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  const { type, title, date } = Object.fromEntries(new FormData(schoolForm));
+  const { type, title, date, notes } = Object.fromEntries(new FormData(schoolForm));
   if (!title.trim()) {
     schoolForm.elements.title.focus();
     return;
   }
   const id = schoolEditId || crypto.randomUUID();
   const items = getSchoolItems().filter((item) => item.id !== id);
-  writeSchool([...items, { id, type, title: title.trim(), date }]);
+  writeSchool([...items, { id, type, title: title.trim(), date, notes: notes.trim() }]);
   resetSchoolForm();
 });
 document.addEventListener("visibilitychange", () => {
@@ -1264,6 +1271,25 @@ document.addEventListener("visibilitychange", () => {
     }
   }
 });
+const studyPdf = document.getElementById("studyPdf");
+const studyPdfStatus = document.getElementById("studyPdfStatus");
+studyPdf.addEventListener("change", async () => {
+  const file = studyPdf.files[0];
+  if (!file) return;
+  studyPdfStatus.textContent = "Reading PDF…";
+  saveSchool.disabled = true;
+  try {
+    const notes = await readStudyPdf(file);
+    if (studyPdf.files[0] !== file) return;
+    schoolForm.elements.notes.value = notes;
+    studyPdfStatus.textContent = "Extracted text from up to 30 pages. Review the notes and save the item.";
+  } catch (error) {
+    if (studyPdf.files[0] === file) studyPdfStatus.textContent = error.message || "Could not read the PDF.";
+  } finally {
+    if (studyPdf.files[0] === file || !studyPdf.files.length) saveSchool.disabled = false;
+  }
+});
+scheduleHomeSync = initHomeSync(getSchoolItems, getTasks);
 renderSchool();
 loadAndRender();
 

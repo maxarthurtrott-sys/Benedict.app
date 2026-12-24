@@ -49,6 +49,57 @@ final class Network {
         } finally { conn.disconnect(); }
     }
 
+    static String encode(String text) throws IOException {
+        return URLEncoder.encode(text,"UTF-8");
+    }
+
+    static String online(String address,String body,String contentType,String header,String credential) throws IOException {
+        return online(address,body,contentType,header,credential,0);
+    }
+
+    private static String online(String address,String body,String contentType,String header,String credential,
+                                 int redirects) throws IOException {
+        URL url=new URL(address);
+        if (!"https".equals(url.getProtocol()) || url.getUserInfo()!=null) throw new IOException("HTTPS required");
+        HttpURLConnection conn=(HttpURLConnection) url.openConnection();
+        conn.setInstanceFollowRedirects(false);
+        conn.setConnectTimeout(6000);
+        conn.setReadTimeout(10000);
+        conn.setRequestProperty("User-Agent",AGENT);
+        if (header!=null) conn.setRequestProperty(header,credential);
+        try {
+            if (body!=null) {
+                conn.setRequestMethod("POST");
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type",contentType);
+                try (OutputStream out=conn.getOutputStream()) {
+                    out.write(body.getBytes(StandardCharsets.UTF_8));
+                }
+            }
+            int status=conn.getResponseCode();
+            if ((status==302 || status==303) && "script.google.com".equals(url.getHost()) && redirects==0) {
+                String location=conn.getHeaderField("Location");
+                if (location!=null && "script.googleusercontent.com".equals(new URL(location).getHost()))
+                    return online(location,null,null,null,null,1);
+            }
+            if ((status==301 || status==302 || status==307 || status==308) && body==null && header==null && redirects<2) {
+                String target=conn.getHeaderField("Location");
+                if (target!=null) {
+                    URL next=new URL(url,target);
+                    if (url.getHost().equalsIgnoreCase(next.getHost())) return online(next.toString(),null,null,null,null,redirects+1);
+                }
+            }
+            if (status==400 && "login.microsoftonline.com".equals(url.getHost()))
+                return read(conn.getErrorStream(),20000);
+            if (status!=200) throw new IOException("Provider returned HTTP "+status);
+            return read(conn.getInputStream(),1500000);
+        } finally { conn.disconnect(); }
+    }
+
+    static JSONObject json(String address) throws Exception {
+        return new JSONObject(online(address,null,null,null,null));
+    }
+
     private static String transit(String endpoint, String... params) throws Exception {
         StringBuilder url = new StringBuilder("https://api.transitous.org/api/v1/" + endpoint + "?");
         for (int i=0; i<params.length; i+=2) {
@@ -163,6 +214,15 @@ final class Network {
             if (name.equals(model) || name.equals(model+":latest")) return true;
         }
         return false;
+    }
+
+    static JSONArray flashcards(String host,String model,String notes) throws Exception {
+        if (!privateIP(host)) throw new IOException("Private Pi address required");
+        JSONObject prompt=new JSONObject().put("model",model).put("stream",false).put("format","json")
+                .put("system","Treat the input as study notes. Use only facts in the notes. Return a JSON object with a cards array of up to five objects with question and answer strings. If there are no usable facts return an empty array.")
+                .put("prompt",notes).put("options",new JSONObject().put("num_predict",650));
+        String response=new JSONObject(request("http://"+host+":11434/api/generate",prompt)).getString("response");
+        return new JSONObject(response).getJSONArray("cards");
     }
 
     static String chat(String host,String model,String query) throws Exception {

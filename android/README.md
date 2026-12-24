@@ -1,15 +1,15 @@
 # Benedict Voice for Android
 
-[Download the signed Android app](https://github.com/maxarthurtrott-sys/Benedict.app/raw/2f79d86b0f71f7fec8fa84fe6f765e0b808bcaee/Benedict-Voice.apk) · Version 1.1 · 46 MiB · Android 8 or later · ARM64 and ARMv7
+[Download the signed Android app](https://github.com/maxarthurtrott-sys/Benedict.app/raw/f1f1b3430a2e98511e63f2bdad82d22a3e031732/Benedict-Voice.apk) · Version 1.2 · 46 MiB · Android 8 or later · ARM64 and ARMv7
 
-Benedict Voice can turn a spare Android phone into a bedside speaker and clock. The PC and the Raspberry Pi can both be off. The PC version of Room and the web app are unchanged.
+Benedict Voice can turn a spare Android phone into a bedside speaker and clock. The PC and the Raspberry Pi can both be off. The Home sync feature pairs it with the Benedict web app on your main phone.
 
 ## Install on a Redmi
 
 1. Open the download link in Chrome on the Redmi. Open **Downloads → Benedict-Voice.apk**. This installer is distributed outside Google Play. If Android asks, allow Chrome to install this app, then turn **Allow from this source** back off after installation. Keep Play Protect on.
 2. Open **Benedict Voice**. Tap **Start listening**, grant microphone access and, if requested, notification access. Confirm the listening prompt. The offline voice model unpacks once on the phone.
-3. Say **“Hey Benedict, what time is it?”** You can also say just “Hey Benedict”, wait for the reply, then ask a question. Wait for the answer to finish. You have ten seconds for a follow-up.
-4. If the screen shows an answer without speaking, go to **Settings → Android speech settings** and install the English voice data in your preferred text-to-speech engine. Check the media volume and try again. The app looks for a local English voice.
+3. Say **“Hey Benedict, what time is it?”** You can also say just “Hey Benedict”, wait for the reply, then ask a question. Wait for the answer to finish. You have ten seconds for a follow-up, or thirty seconds during a flashcard session.
+4. If the screen shows an answer without speaking, go to **Settings → Android speech settings** and install the English voice data in your preferred text-to-speech engine. Check the media volume and try again. Open **Settings → Choose English voice** to preview an installed voice. The default chooses an offline voice. You can also change the speech speed or explicitly choose a network voice from your Android speech provider.
 
 ## Connect a speaker
 
@@ -34,7 +34,14 @@ Keep an older phone on a ventilated hard surface away from bedding. Use a sound 
 
 | Say | What happens |
 | --- | --- |
-| “Read my briefing” | A greeting, time, remaining calendar events, saved school items, open tasks and optional weekday bus |
+| “Read my briefing” | A greeting, calendar, school items, tasks and weather. Weekdays can include the school bus, weekends can include BBC headlines, and evenings preview tomorrow. |
+| “Add calendar event cinema tomorrow at seven p.m.” then “Confirm” | Saves a one-hour event to your chosen Android calendar. Say “for 90 minutes” to set the duration. |
+| “Quiz me on biology” | Makes questions from notes for a matching school item. Say “show answer” and “next card”. |
+| “What are my Teams assignments?” | Reads recently synced assignments when Teams is connected. |
+| “How far is it to Brno?” | Driving distance and estimated time from your saved town. |
+| “Is my ski resort open?” | Checks a saved official ski conditions page. Open the source to verify the report date and coverage. |
+| “Search the web for …” | Opens a web search or reads a source snippet when you configure a Brave Search key. |
+| “Send link to my phone” | Sends the last source link to the main app’s inbox when Home sync is paired. |
 | “What is on my calendar tomorrow?” | Reads visible events already synced to the Android calendar |
 | “Bus departures” | Checks the next city services at Pardubice, Hlavní nádraží by default |
 | “When is my next bus to school?” or “Bus home” | Finds routes between two saved stops, allowing for walking time |
@@ -45,24 +52,47 @@ Keep an older phone on a ventilated hard surface away from bedding. Use a sound 
 | “Set a timer for five minutes” | Starts a countdown while the app or listening service is running |
 | “Stop listening” | Turns off the microphone |
 
-In **Settings** choose a morning time and enable the spoken briefing. Open the app or leave listening active. The briefing is best effort. Use a dedicated alarm if waking up on time is critical.
+In **Settings → Spoken routines**, choose separate morning times for weekdays and weekends. Turn on the optional afternoon reminder for schoolwork due within two days or the evening preview of tomorrow. Keep the app open or listening at the scheduled time. Routines are best effort and use the Xiaomi’s local date and time.
 
-## Connect data
+## Connect your main phone
 
-- **Calendar** uses the phone's built-in calendar provider after you grant read-only access. Sign in to your calendar on the phone and enable sync there. No developer API key or service-account file goes into the app. It cannot change your calendar.
-- **School and tasks** can be imported from an existing Benedict backup through the system file picker. In the web app choose **Settings → Export backup**. Use **Import school & tasks** in Voice. This copies previously unseen open items and skips web credentials. Store the original backup privately. Changes stay on each device and do not sync automatically.
-- **Pardubice** lets you select your departures, home and school stops. Set your walking time. Searches send public stop names or IDs and the departure time to [Transitous](https://transitous.org/sources/), which includes data from DPMP and [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). No GPS is used. Service and live estimates depend on coverage. Verify important trips with [DPMP](https://www.dpmp.cz/cestovani-mhd/panel-odjezdu.html). Intended for light personal prototype use under the [Transitous policy](https://transitous.org/api/).
-- **Ollama** is optional. If your dad has already set up Ollama for trusted home-network devices, enter the Pi's private IPv4 address and an installed local model from `ollama list` in Settings. Use **Test and connect**. Only unmatched questions are eligible for this connection. The app sends their text to the configured device over unencrypted HTTP on port 11434. Do not expose the port to the internet. Use **Disconnect Ollama** to turn this off.
+The main Benedict web app publishes your school items, attached study text and tasks when you save or reopen it. Benedict Voice checks roughly every 90 seconds while open or listening, and “Sync now” requests an immediate check. Main phone edits are the source for shared school items and tasks. Lists created by voice on the Xiaomi stay there. Your main phone shows sent links in **Links from Benedict Voice** when open. Expect a short delay, and reload Benedict if needed to get the web update.
 
-## Privacy and boundaries
+1. In [Google Apps Script](https://script.google.com/), create a standalone project and paste [the Home sync script](../integrations/home-sync.gs). Use a separate project from any calendar relay.
+2. Run `createHomeKey`. Find `HOME_KEY` in **Project Settings → Script properties**. Keep it private.
+3. Deploy as a **Web app**, choose **Execute as me**, and choose **Anyone** if your account permits it. Authorize the script to save a private data file in your Drive. Requests require the Home key. Keep the file private and allow the script to write it. The script creates it on the first successful upload.
+4. Enter the deployment’s `/exec` URL and key in **Settings → Benedict Voice sync** on the main phone. Enter the same values in **Settings → Benedict phone sync** on the Xiaomi. Use the connect button on both. The backup export excludes these pairing credentials.
+5. On the main phone, try adding a test with a due date. On the Xiaomi, ask “Sync now” and then “What tests are coming up?”
 
-Speech recognition uses a bundled English Vosk model. Audio stays in memory on the device. Spoken answers use the Android speech engine. Anyone in earshot may hear your information or give voice commands. This version does not identify individual speakers. The clock works without the microphone. Disable the morning briefing separately if you want silence. This is a standalone voice companion. Gmail, Teams, PC music and calendar writes remain in the PC version.
+To add material, edit a school item and paste notes or select a PDF with selectable text. PDF extraction happens in the browser using PDF.js and takes up to 30 pages and 20,000 characters. Review the extracted text before saving. For example, notes such as “Mitosis: Cell division that produces two genetically identical cells” work with the built-in flashcard generator. When you choose to use Ollama, the app sends the selected notes to your configured Pi to make more varied cards. Check generated answers against your material.
+
+If you disconnect, the private Drive snapshot remains in your Google account until you delete it. To revoke access to the snapshot, disable the Apps Script deployment or remove its `HOME_KEY` property and generate a new key. The old manual import is still available for copying items without a bridge.
+
+## Calendar
+
+Sign in to the same calendar account on both phones and enable Calendar sync in Android. In Benedict Voice choose **Settings → Choose calendar for new events**, grant Calendar access and select a writable calendar. The app writes to Android’s calendar after you confirm the event details. Your account sync sends it to your other phone. No Google API key or service account is needed for this Android flow. The web app’s existing calendar connection is configured separately if you want to view those events inside the web app.
+
+## Microsoft Teams for school
+
+You need a Microsoft Entra public-client app registration for school accounts. If you have registration access, add the Microsoft Graph **delegated** permission **EduAssignments.ReadBasic**, and enable **Allow public client flows** in Authentication. The app may need school administrator consent, and your school may disable device-code sign-in. Enter the application client ID under **Microsoft Teams for school**, select **Sign in to Teams**, and follow the Microsoft sign-in prompt. No client secret is needed.
+
+Benedict reads assignment titles, due dates and instructions from Microsoft Graph. It refreshes while open or listening and uses the latest successfully downloaded list. To make flashcards from worksheets or files, attach study text or a PDF to a school item on the main phone. Disconnecting Teams removes the locally stored connection and downloaded list.
+
+## Weather, web and transport
+
+Choose the town under **Weather, web & routes** for [Open-Meteo](https://open-meteo.com/) forecasts and driving routes via [OSM routing](https://routing.openstreetmap.de/). BBC News supplies the weekend headlines. For a ski resort, paste its official status or lift-report page in Settings. Benedict can quote status text from the saved page and show the source. Sites that render their lift report with JavaScript may need to be opened in the browser. For other lookups, you can optionally supply a [Brave Search API key](https://brave.com/search/api/). With the key, Benedict reads a short source snippet and provides a link. Without it, you can open the web results from the reply card.
+
+For Pardubice transport, choose your departures, home and school stops and walking time. The app reads [Transitous](https://transitous.org/sources/), including data from DPMP and [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Service and live estimates depend on coverage.
+
+## Voice and privacy
+
+The English Vosk recognizer listens on the phone. The installed Android speech engine voices replies. If you choose a network voice, reply text can reach that provider. Anyone nearby can ask a question or hear a reply. Switch off the microphone and the spoken routines when you want silence. The Pi integration is optional. Its local connection is unencrypted and intended for a trusted home network.
 
 ## Build and verification
 
 The installer is signed under `app.benedict.voice`. Android requires the same signing key for updates. Never commit keystores or passwords.
 
-- SHA-256 of APK `8deecd38cfb6308ef399e1a9a5e201a0279c09e69e4e19448b2bef5de86d5144`
+- SHA-256 of APK `e71682db552329d81b3f5ae3c39233146569f704a2571a5f3c7a1bc33087b56f`
 - SHA-256 of signing certificate `463f6dcbf628d3d04ed2663b360f36f7dc1e498b07376401fa3bc87616ad55e7`
 
 To build from source on Linux, use Java 21, Python 3, Android SDK Platform 35 and Build Tools 35.0.0. Set `ANDROID_HOME`, `BENEDICT_KEYSTORE` and `BENEDICT_KEYPASS` in the build environment. Use a private single-key PKCS12 keystore with matching key and store passwords. Run `python3 android/build.py` from the repository root. The script downloads and verifies the compiler, libraries and speech model and writes `android/build/Benedict-Voice.apk`. For an x86_64 emulator build set `BENEDICT_ABIS=x86_64`. A build using your own signing key requires a separate install.
@@ -72,8 +102,9 @@ After building, run these desktop checks from the repository root with the [JSON
 ```sh
 cd android
 CP="build/classes:build/json.jar:$ANDROID_HOME/platforms/android-35/android.jar"
-java -jar build/downloads/ecj.jar -1.8 -proc:none -encoding UTF-8 -classpath "$CP" -d build/tests tests/VoiceChecks.java
+java -jar build/downloads/ecj.jar -1.8 -proc:none -encoding UTF-8 -classpath "$CP" -d build/tests tests/VoiceChecks.java tests/HomeChecks.java
 java -ea -cp "build/tests:$CP" app.benedict.voice.VoiceChecks
+java -ea -cp "build/tests:$CP" app.benedict.voice.HomeChecks
 ```
 
-Append `--online` to the last command to exercise the real Pardubice timetable. See [third-party credits](NOTICE.md).
+Append `--online` to exercise the public endpoints for Pardubice transit, weather, RSS headlines or road routing. See [third-party credits](NOTICE.md).
