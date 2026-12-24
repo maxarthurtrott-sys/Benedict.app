@@ -1,21 +1,32 @@
 # Benedict Voice for Android
 
-[Download the signed Android app](https://github.com/maxarthurtrott-sys/Benedict.app/raw/a10f8c57e07af73c9e12a4bb23cbcaf8c5b4b57b/Benedict-Voice.apk) · Version 1.0 · 46 MiB · Android 8 or later · ARM64 and ARMv7
+[Download the signed Android app](https://github.com/maxarthurtrott-sys/Benedict.app/raw/2f79d86b0f71f7fec8fa84fe6f765e0b808bcaee/Benedict-Voice.apk) · Version 1.1 · 46 MiB · Android 8 or later · ARM64 and ARMv7
 
 Benedict Voice can turn a spare Android phone into a bedside speaker and clock. The PC and the Raspberry Pi can both be off. The PC version of Room and the web app are unchanged.
 
 ## Install on a Redmi
 
-1. Open the download link in Chrome on the Redmi. Open **Downloads → Benedict-Voice.apk**. This is a private project distributed outside Google Play. If Android asks, allow Chrome to install this app, then turn **Allow from this source** back off after installation. Keep Play Protect on.
+1. Open the download link in Chrome on the Redmi. Open **Downloads → Benedict-Voice.apk**. This installer is distributed outside Google Play. If Android asks, allow Chrome to install this app, then turn **Allow from this source** back off after installation. Keep Play Protect on.
 2. Open **Benedict Voice**. Tap **Start listening**, grant microphone access and, if requested, notification access. Confirm the listening prompt. The offline voice model unpacks once on the phone.
 3. Say **“Hey Benedict, what time is it?”** You can also say just “Hey Benedict”, wait for the reply, then ask a question. Wait for the answer to finish. You have ten seconds for a follow-up.
 4. If the screen shows an answer without speaking, go to **Settings → Android speech settings** and install the English voice data in your preferred text-to-speech engine. Check the media volume and try again. The app looks for a local English voice.
+
+## Connect a speaker
+
+Open **Settings → Bluetooth settings** to pair your speaker. Turn on **Media audio**. Use **Test speaker** in Benedict to have it read the time. Select **Settings → Input** to choose the microphone.
+
+- **Automatic** follows Android’s choice of microphone, which can change during a session.
+- **Phone microphone** uses the handset for listening. The connected media speaker plays replies. This works with playback-only speakers.
+- **Bluetooth hands-free** requires a speaker and phone that support calls over Bluetooth. Enable **Calls** for the paired speaker in Android. Grant Nearby devices permission when prompted. Hands-free mode can reduce sound quality and use more battery. Check the call volume.
+- **Wired or USB microphone** requires a microphone recognized by Android.
+
+Tap **Done → Start listening**. Check the active input under the clock. When you select a specific type of microphone, Benedict stops listening if that input becomes unavailable. Reconnect it or select another input and start listening again.
 
 ## Use as a bedside clock
 
 **Settings → Keep screen on while charging** starts enabled. Leave Benedict open on the charger. Android's ordinary screen timeout returns when you unplug or switch apps. Use **Dim the bedside screen** at night. This changes brightness only in Benedict.
 
-After you start listening, a foreground service and an ongoing notification keep the microphone available when you lock the screen. **Stop listening**, or **Stop** in the notification, releases the mic. Restarting the phone requires starting the app and listening again. If MIUI closes Benedict, check the per-app Battery saver setting for Benedict Voice. The name varies by MIUI version. The phone must be powered on. A locked screen is fine.
+After you start listening, a foreground service and an ongoing notification let Benedict keep listening when you lock the screen, subject to your phone’s battery restrictions. **Stop listening**, or **Stop** in the notification, releases the mic. Restarting the phone requires starting the app and listening again. If MIUI closes Benedict, check the per-app Battery saver setting for Benedict Voice. The name varies by MIUI version. The phone must be powered on.
 
 Keep an older phone on a ventilated hard surface away from bedding. Use a sound battery and compatible charger. Stop using it if the battery swells, the case separates or it gets unusually hot. An always-on screen uses more energy and can cause display wear.
 
@@ -51,7 +62,7 @@ Speech recognition uses a bundled English Vosk model. Audio stays in memory on t
 
 The installer is signed under `app.benedict.voice`. Android requires the same signing key for updates. Never commit keystores or passwords.
 
-- SHA-256 of APK `6b4d677e01812042ff5b55261594a65c75d50a35e83dd132e5d896ab83ef4e1c`
+- SHA-256 of APK `8deecd38cfb6308ef399e1a9a5e201a0279c09e69e4e19448b2bef5de86d5144`
 - SHA-256 of signing certificate `463f6dcbf628d3d04ed2663b360f36f7dc1e498b07376401fa3bc87616ad55e7`
 
 To build from source on Linux, use Java 21, Python 3, Android SDK Platform 35 and Build Tools 35.0.0. Set `ANDROID_HOME`, `BENEDICT_KEYSTORE` and `BENEDICT_KEYPASS` in the build environment. Use a private single-key PKCS12 keystore with matching key and store passwords. Run `python3 android/build.py` from the repository root. The script downloads and verifies the compiler, libraries and speech model and writes `android/build/Benedict-Voice.apk`. For an x86_64 emulator build set `BENEDICT_ABIS=x86_64`. A build using your own signing key requires a separate install.

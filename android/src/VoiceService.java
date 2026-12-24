@@ -36,7 +36,7 @@ public final class VoiceService extends Service {
     boolean listening, ready, busy, speaking, voiceReady, voiceChecked;
     private int turn;
     private long followUntil, alarm;
-    String question = "", reply = "What can I help with?";
+    String question = "", reply = "What can I help with?", activeMic="";
     private boolean destroyed;
 
     void render() { if (actor!=null) actor.run(); }
@@ -104,6 +104,7 @@ public final class VoiceService extends Service {
             int idNow = ++session;
             listening = true;
             ready = false;
+            activeMic="";
             render();
             recording.execute(() -> listen(idNow));
         } catch (RuntimeException e) {
@@ -117,6 +118,8 @@ public final class VoiceService extends Service {
     void stopListening() {
         ++session;
         listening = ready = false;
+        activeMic="";
+        if (speaker!=null) speaker.setAudioAttributes(MicRoute.output(false));
         silence();
         assistant.clearFollowups();
         if (cpu.isHeld()) cpu.release();
@@ -153,6 +156,7 @@ public final class VoiceService extends Service {
         Model model=null;
         Recognizer recognizer=null;
         AudioRecord mic=null;
+        MicRoute route=new MicRoute(getSystemService(AudioManager.class),assistant.prefs.getInt("mic",MicRoute.AUTO));
         String error="Could not load the speech model. Check free space and restart.";
         try {
             String path = unpack().getAbsolutePath();
@@ -162,11 +166,16 @@ public final class VoiceService extends Service {
             if (session!=id) return;
             error = "Could not open the microphone. Close other recording apps and try again.";
             int size = AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
-            mic = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,16000,
+            int source = route.choice==MicRoute.BLUETOOTH ? MediaRecorder.AudioSource.VOICE_COMMUNICATION :
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION;
+            mic = new AudioRecord(source,16000,
                     AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(16000,size*2));
+            error=route.unavailable();
+            if (!route.select(mic) || session!=id) throw new IOException();
             mic.startRecording();
             if (mic.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING) throw new IOException();
-            ui.post(() -> { if (id==session) { ready=true; render(); } });
+            long deadline=SystemClock.elapsedRealtime()+8000;
+            int previousType=-1;
             short[] samples = new short[1600];
             int tail=0;
             ArrayDeque<short[]> lead = new ArrayDeque<>();
@@ -174,6 +183,23 @@ public final class VoiceService extends Service {
             while (session==id) {
                 int count=mic.read(samples,0,samples.length);
                 if (count<=0) throw new IOException();
+                AudioDeviceInfo device=mic.getRoutedDevice();
+                int type=device==null ? AudioDeviceInfo.TYPE_UNKNOWN : device.getType();
+                if (!MicRoute.accepts(route.choice,type)) {
+                    // SCO connects asynchronously. Never decode from an unselected fallback mic.
+                    if (previousType==-1 && SystemClock.elapsedRealtime()<deadline) continue;
+                    throw new IOException();
+                }
+                if (previousType!=type) {
+                    previousType=type;
+                    ui.post(() -> {
+                        if (id!=session) return;
+                        activeMic=MicRoute.label(type);
+                        if (speaker!=null) speaker.setAudioAttributes(MicRoute.output(route.choice==MicRoute.BLUETOOTH));
+                        ready=true;
+                        render();
+                    });
+                }
                 if (paused || SystemClock.elapsedRealtime()<resumeAfter) {
                     if (!reset) { recognizer.reset(); lead.clear(); tail=0; reset=true; }
                     continue;
@@ -203,6 +229,7 @@ public final class VoiceService extends Service {
                 try { mic.stop(); } catch (RuntimeException ignored) {}
                 mic.release();
             }
+            route.close();
             if (recognizer!=null) recognizer.close();
             if (model!=null) model.close();
         }

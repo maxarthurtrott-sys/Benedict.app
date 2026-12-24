@@ -1,10 +1,22 @@
 package app.benedict.voice;
+import static android.media.AudioDeviceInfo.*;
 import java.time.*;
 import java.util.*;
 import org.json.*;
 
 public final class VoiceChecks {
     public static void main(String[] args) throws Exception {
+        assert MicRoute.accepts(MicRoute.AUTO,TYPE_BUILTIN_MIC);
+        assert MicRoute.accepts(MicRoute.PHONE,TYPE_BUILTIN_MIC);
+        assert !MicRoute.accepts(MicRoute.PHONE,TYPE_BLUETOOTH_SCO);
+        assert MicRoute.accepts(MicRoute.BLUETOOTH,TYPE_BLUETOOTH_SCO);
+        assert MicRoute.accepts(MicRoute.BLUETOOTH,TYPE_BLE_HEADSET);
+        assert !MicRoute.accepts(MicRoute.BLUETOOTH,TYPE_BLUETOOTH_A2DP);
+        assert !MicRoute.accepts(MicRoute.BLUETOOTH,TYPE_BUILTIN_MIC);
+        assert !MicRoute.accepts(MicRoute.BLUETOOTH,TYPE_UNKNOWN);
+        assert MicRoute.accepts(MicRoute.WIRED,TYPE_USB_HEADSET);
+        assert MicRoute.accepts(MicRoute.WIRED,TYPE_WIRED_HEADSET);
+        assert !MicRoute.accepts(MicRoute.WIRED,TYPE_BUILTIN_MIC);
         assert Assistant.heard("quiet conversation",false)==null;
         assert Assistant.heard("hey benedict",false).equals("");
         assert Assistant.heard("hey benedict when is my bus",false).equals("when is my bus");
@@ -36,7 +48,7 @@ public final class VoiceChecks {
         assert Network.journeys(plan,now,5).get(0).contains("13:55");
         leg.put("cancelled",true);
         assert Network.journeys(plan,now,5).isEmpty();
-        System.out.println("Wake phrase, timer, Pi address, departures and routing checks passed.");
+        System.out.println("Microphone, wake phrase, timer, Pi address, departures and routing checks passed.");
         if (args.length>0 && args[0].equals("--online")) {
             Map<String,String> from=Network.search("Hlavní nádraží"),to=Network.search("Masarykovo nám.");
             String station=from.get(Network.STATION);

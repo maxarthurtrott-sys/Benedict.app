@@ -208,7 +208,8 @@ public final class MainActivity extends Activity {
     private void render() {
         if(settings) return;
         boolean active=service!=null && service.listening;
-        status.setText(service==null?"Starting…":service.state());
+        status.setText(service==null?"Starting…":service.state()+
+                (service.activeMic.isEmpty()?"":"\n"+service.activeMic));
         status.setTextColor(active?MINT:SOFT);
         mic.setText(active?"Stop listening":"Start listening"); mic.setEnabled(service!=null);
         accent(mic,active);
@@ -228,6 +229,9 @@ public final class MainActivity extends Activity {
         List<String> needed=new ArrayList<>();
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)
             needed.add(Manifest.permission.RECORD_AUDIO);
+        if (Build.VERSION.SDK_INT>=31 && prefs.getInt("mic",MicRoute.AUTO)==MicRoute.BLUETOOTH
+                && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED)
+            needed.add(Manifest.permission.BLUETOOTH_CONNECT);
         if (Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
             needed.add(Manifest.permission.POST_NOTIFICATIONS);
         if (!needed.isEmpty()) { requestPermissions(needed.toArray(new String[0]),MIC); return; }
@@ -277,6 +281,26 @@ public final class MainActivity extends Activity {
         switcher("Dim the bedside screen","dim",false);
         powerHint=label(body,"",13,MINT,6);
         power();
+        section("Speaker & microphone","Pair your speaker in Android. Choose Bluetooth hands-free if it supports calls. For a speaker that only plays audio, choose Phone microphone and leave media audio on.");
+        int selected=prefs.getInt("mic",MicRoute.AUTO);
+        button(body,"Input  ·  "+MicRoute.CHOICES[selected],10,true,()->new AlertDialog.Builder(this)
+                .setTitle("Choose the microphone")
+                .setSingleChoiceItems(MicRoute.CHOICES,selected,(d,which)->{
+                    d.dismiss();
+                    if(which==selected) return;
+                    if(service!=null && service.listening) service.stopListening();
+                    prefs.edit().putInt("mic",which).apply();
+                    toast("Tap Done, then Start listening to use this microphone.");
+                    options();
+                }).show());
+        button(body,"Bluetooth settings",8,true,()->{
+            try { startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)); }
+            catch(ActivityNotFoundException e) { toast("Open Bluetooth in Android settings."); }
+        });
+        button(body,"Test speaker",8,true,()->{
+            home();
+            ask("What time is it?");
+        });
         section("Morning routine","Briefings run while the app is open or listening. They may be audible to anyone in the room.");
         switcher("Read the morning briefing","morning",false);
         String at=prefs.getString("at","07:00");
