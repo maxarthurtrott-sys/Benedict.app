@@ -41,7 +41,7 @@ public final class MainActivity extends Activity {
     private final ServiceConnection connection=new ServiceConnection(){
         @Override public void onServiceConnected(ComponentName name,IBinder binder) {
             service=((VoiceService.Local)binder).get();
-            service.actor=MainActivity.this::render;
+            service.actor=()->{ power(); render(); };
             render();
         }
         @Override public void onServiceDisconnected(ComponentName name) {
@@ -463,6 +463,7 @@ public final class MainActivity extends Activity {
         TextView connect=button(body,"Connect and download",8,true,()->{});
         connect.setOnClickListener(v->{
             String address=url.getText().toString().trim(), credential=key.getText().toString().trim();
+            boolean same=address.equals(prefs.getString("homeBridge","")) && credential.equals(prefs.getString("homeKey",""));
             if (!HomeSync.valid(address,credential)) { toast("Check the deployment URL and 64-character Home key."); return; }
             connect.setEnabled(false);
             sync.setText("Checking the Home bridge…");
@@ -476,19 +477,28 @@ public final class MainActivity extends Activity {
                     connect.setEnabled(true);
                     try {
                         if (result==null) throw new IllegalStateException();
+                        if (!same) {
+                            HomeSync.keepUnsentItems(prefs);
+                            prefs.edit().remove("homeControlsRevision").remove("homeControlsBridge").apply();
+                        }
                         HomeSync.cache(prefs,result);
                         prefs.edit().putString("homeBridge",address).putString("homeKey",credential).apply();
-                        sync.setText("Connected. School and tasks are synced.");
+                        sync.setText(result.optInt("protocol")>=2 ? "Connected. Control Home Benedict from your main phone."
+                                : "Connected for downloads. Update the Home sync script for phone controls.");
                     } catch(Exception failure) { sync.setText("Could not connect. Check the URL, deployment access and key."); }
                 });
             });
         });
         if (prefs.contains("homeBridge")) button(body,"Disconnect school and task sync",8,true,()->{
+            try { HomeSync.keepUnsentItems(prefs); }
+            catch (org.json.JSONException invalid) { toast("Could not save your unsent items. Try syncing before disconnecting."); return; }
             prefs.edit().remove("homeBridge").remove("homeKey").remove("homeLast")
-                    .remove("syncedSchool").remove("syncedTasks").apply();
+                    .remove("syncedSchool").remove("syncedTasks").remove("homeProtocol")
+                    .remove("homePendingItems").remove("homePendingSettings").remove("homeControlsRevision")
+                    .remove("homeControlsBridge").apply();
             options();
         });
-        button(body,"Home sync setup guide",8,true,()->open("https://github.com/maxarthurtrott-sys/Benedict.app/blob/codex/benedict-voice-android/android/README.md#connect-your-main-phone"));
+        button(body,"Home sync setup guide",8,true,()->open("https://github.com/maxarthurtrott-sys/Benedict.app/blob/main/android/README.md#connect-your-main-phone"));
     }
 
     private EditText secret(String label,String value) {

@@ -35,6 +35,16 @@ public final class HomeChecks {
         JSONArray merged=HomeSync.merge(new JSONArray("[{\"id\":\"123\",\"title\":\"Old\"}]"),
                 new JSONArray("[{\"id\":\"123\",\"title\":\"New\"},{\"id\":\"456\",\"title\":\"Other\"}]"));
         assert merged.length()==2 && "New".equals(merged.getJSONObject(0).getString("title"));
+        JSONObject add=new JSONObject().put("list","tasks").put("item",
+                new JSONObject().put("id","new").put("text","Pack"));
+        JSONObject complete=new JSONObject().put("list","school").put("done",true)
+                .put("item",new JSONObject().put("id","old"));
+        JSONArray changes=new JSONArray().put(add).put(add).put(complete);
+        assert HomeSync.applyChanges(new JSONArray(),changes,"tasks").length()==1;
+        JSONArray old=new JSONArray().put(new JSONObject().put("id","old").put("title","Biology"));
+        assert HomeSync.applyChanges(old,changes,"school").length()==0;
+        assert CalendarWrite.time("eight a.m.").equals(LocalTime.of(8,0));
+        assert CalendarWrite.time("ten thirty a.m.").equals(LocalTime.of(10,30));
         System.out.println("Calendar parsing and confirmation data, briefing scheduling, flashcards and sync checks passed.");
         if (args.length>0 && args[0].equals("--online")) {
             JSONObject places=Network.json("https://geocoding-api.open-meteo.com/v1/search?count=1&name=Pardubice");

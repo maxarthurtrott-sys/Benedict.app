@@ -1,6 +1,6 @@
 # Benedict Voice for Android
 
-[Download the signed Android app](https://github.com/maxarthurtrott-sys/Benedict.app/raw/f1f1b3430a2e98511e63f2bdad82d22a3e031732/Benedict-Voice.apk) · Version 1.2 · 46 MiB · Android 8 or later · ARM64 and ARMv7
+[Download the signed Android app](https://github.com/maxarthurtrott-sys/Benedict.app/raw/352f95b7bfe00559d7581693c99ee1bf495cc7ae/Benedict-Voice.apk) · Version 1.3 · 46 MiB · Android 8 or later · ARM64 and ARMv7
 
 Benedict Voice can turn a spare Android phone into a bedside speaker and clock. The PC and the Raspberry Pi can both be off. The Home sync feature pairs it with the Benedict web app on your main phone.
 
@@ -26,7 +26,7 @@ Tap **Done → Start listening**. Check the active input under the clock. When y
 
 **Settings → Keep screen on while charging** starts enabled. Leave Benedict open on the charger. Android's ordinary screen timeout returns when you unplug or switch apps. Use **Dim the bedside screen** at night. This changes brightness only in Benedict.
 
-After you start listening, a foreground service and an ongoing notification let Benedict keep listening when you lock the screen, subject to your phone’s battery restrictions. **Stop listening**, or **Stop** in the notification, releases the mic. Restarting the phone requires starting the app and listening again. If MIUI closes Benedict, check the per-app Battery saver setting for Benedict Voice. The name varies by MIUI version. The phone must be powered on.
+After you start listening, a foreground service and an ongoing notification let Benedict keep listening when you lock the screen, subject to your phone’s battery restrictions. **Stop listening**, or **Stop** in the notification, releases the mic. After a reboot, Benedict can show a notification to reopen the app if listening was active and Android delivers its boot notification. Open Benedict and tap **Start listening** to resume. If MIUI closes Benedict, check the per-app Battery saver setting for Benedict Voice. The name varies by MIUI version. The phone must be powered on.
 
 Keep an older phone on a ventilated hard surface away from bedding. Use a sound battery and compatible charger. Stop using it if the battery swells, the case separates or it gets unusually hot. An always-on screen uses more energy and can cause display wear.
 
@@ -46,9 +46,13 @@ Keep an older phone on a ventilated hard surface away from bedding. Use a sound 
 | “Bus departures” | Checks the next city services at Pardubice, Hlavní nádraží by default |
 | “When is my next bus to school?” or “Bus home” | Finds routes between two saved stops, allowing for walking time |
 | “What about the next one?” | Reads the next result from the last bus lookup within two minutes |
-| “Add a maths test tomorrow” then “Confirm” | Saves a school item on this phone |
+| “Add a maths test Friday” then “Confirm” | Saves the test and syncs it to the paired main phone |
+| “Add task pack tomorrow” then “Confirm” | Saves a task and syncs it to the paired main phone |
+| “Remind me to pack tomorrow at eight a.m.” then “Confirm” | Saves a timed spoken reminder on the Xiaomi |
+| “Set my weekend briefing to ten” | Moves the weekend briefing to 10 a.m. and enables morning briefings |
+| “Turn off the study reminder” | Changes the routine immediately and shares the setting with the paired phone |
 | “Remind me to pack tomorrow” | Asks you to confirm an untimed task |
-| “Mark pack done” then “Confirm” | Completes the matching item on this phone |
+| “Mark pack done” then “Confirm” | Completes the matching item and syncs the change for shared items |
 | “Set a timer for five minutes” | Starts a countdown while the app or listening service is running |
 | “Stop listening” | Turns off the microphone |
 
@@ -56,17 +60,20 @@ In **Settings → Spoken routines**, choose separate morning times for weekdays 
 
 ## Connect your main phone
 
-The main Benedict web app publishes your school items, attached study text and tasks when you save or reopen it. Benedict Voice checks roughly every 90 seconds while open or listening, and “Sync now” requests an immediate check. Main phone edits are the source for shared school items and tasks. Lists created by voice on the Xiaomi stay there. Your main phone shows sent links in **Links from Benedict Voice** when open. Expect a short delay, and reload Benedict if needed to get the web update.
+With Home sync paired, school items and tasks flow between the main Benedict web app and Home Benedict. Add or complete items by voice on the Xiaomi. The main app applies those changes when open. If the Xiaomi temporarily loses Wi-Fi, newly added items wait on it and sync once the bridge is reachable. Imported backups and items saved before pairing continue to be local.
+
+If you set up the Home bridge with version 1.2, paste the latest [Home sync script](../integrations/home-sync.gs) into that same project. In **Deploy → Manage deployments**, edit your existing deployment, select **New version**, and deploy. This keeps the same URL, key, and Drive data. Keep the existing Apps Script project and its script properties. Skip steps 1–3 below for an existing bridge.
 
 1. In [Google Apps Script](https://script.google.com/), create a standalone project and paste [the Home sync script](../integrations/home-sync.gs). Use a separate project from any calendar relay.
 2. Run `createHomeKey`. Find `HOME_KEY` in **Project Settings → Script properties**. Keep it private.
 3. Deploy as a **Web app**, choose **Execute as me**, and choose **Anyone** if your account permits it. Authorize the script to save a private data file in your Drive. Requests require the Home key. Keep the file private and allow the script to write it. The script creates it on the first successful upload.
 4. Enter the deployment’s `/exec` URL and key in **Settings → Benedict Voice sync** on the main phone. Enter the same values in **Settings → Benedict phone sync** on the Xiaomi. Use the connect button on both. The backup export excludes these pairing credentials.
-5. On the main phone, try adding a test with a due date. On the Xiaomi, ask “Sync now” and then “What tests are coming up?”
+5. Set up Android’s microphone, speaker, and calendar access on the Xiaomi, then tap **Start listening**. You can lock its screen. On the main phone, open **Settings → Benedict Voice sync → Control Home Benedict** to see its last check-in, manage briefing times, pick an installed voice, and update the weather town and Pardubice bus stops. The Xiaomi checks roughly once a minute while open or listening.
+6. Try “Hey Benedict, add a maths test Friday” and say “Confirm.” Open Benedict on your main phone to see it in School. For a reminder that speaks at a specific time, say “Remind me to pack tomorrow at eight a.m.” and confirm. The Xiaomi needs to be open or listening at that time. The app can catch up on a recently missed reminder after reopening.
 
 To add material, edit a school item and paste notes or select a PDF with selectable text. PDF extraction happens in the browser using PDF.js and takes up to 30 pages and 20,000 characters. Review the extracted text before saving. For example, notes such as “Mitosis: Cell division that produces two genetically identical cells” work with the built-in flashcard generator. When you choose to use Ollama, the app sends the selected notes to your configured Pi to make more varied cards. Check generated answers against your material.
 
-If you disconnect, the private Drive snapshot remains in your Google account until you delete it. To revoke access to the snapshot, disable the Apps Script deployment or remove its `HOME_KEY` property and generate a new key. The old manual import is still available for copying items without a bridge.
+Existing shared items, voice changes waiting for the main phone, settings and a recent device check-in are stored in the same private Drive file. The voice list lists available Android voices. Android permissions, Bluetooth pairing, and optional account or API credentials are managed on the Xiaomi. If you disconnect, the private Drive snapshot remains in your Google account until you delete it. To revoke access to the snapshot, disable the Apps Script deployment or remove its `HOME_KEY` property and generate a new key. The old manual import is still available for copying items without a bridge.
 
 ## Calendar
 
@@ -92,7 +99,7 @@ The English Vosk recognizer listens on the phone. The installed Android speech e
 
 The installer is signed under `app.benedict.voice`. Android requires the same signing key for updates. Never commit keystores or passwords.
 
-- SHA-256 of APK `e71682db552329d81b3f5ae3c39233146569f704a2571a5f3c7a1bc33087b56f`
+- SHA-256 of APK `5d2d4185e6f533d518d36307555e8a0b6399bb864fd3b9bc606a40b42670e418`
 - SHA-256 of signing certificate `463f6dcbf628d3d04ed2663b360f36f7dc1e498b07376401fa3bc87616ad55e7`
 
 To build from source on Linux, use Java 21, Python 3, Android SDK Platform 35 and Build Tools 35.0.0. Set `ANDROID_HOME`, `BENEDICT_KEYSTORE` and `BENEDICT_KEYPASS` in the build environment. Use a private single-key PKCS12 keystore with matching key and store passwords. Run `python3 android/build.py` from the repository root. The script downloads and verifies the compiler, libraries and speech model and writes `android/build/Benedict-Voice.apk`. For an x86_64 emulator build set `BENEDICT_ABIS=x86_64`. A build using your own signing key requires a separate install.

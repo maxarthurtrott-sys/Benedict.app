@@ -1,5 +1,5 @@
-const CACHE = "benedict-v11";
-const SHELL = ["./", "./index.html", "./app.css", "./app.js", "./home-sync.js", "./film-checklist.js", "./ics-parser.js", "./planner.js", "./vendor/ical.min.js", "./olven.js", "./manifest.json", "./icon180.png", "./icon192.png", "./icon512.png"];
+const CACHE = "benedict-v12";
+const SHELL = ["./", "./index.html", "./app.css", "./app.js", "./home-sync.js", "./home-controls.js", "./film-checklist.js", "./ics-parser.js", "./planner.js", "./vendor/ical.min.js", "./olven.js", "./manifest.json", "./icon180.png", "./icon192.png", "./icon512.png"];
 const APP_URLS = new Set(SHELL.map((file) => new URL(file, self.registration.scope).href));
 
 self.addEventListener("install", (event) => {
