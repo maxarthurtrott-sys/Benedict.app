@@ -1,0 +1,49 @@
+package app.benedict.voice;
+
+import org.json.*;
+import java.time.*;
+
+public final class HomeChecks {
+    public static void main(String[] args) throws Exception {
+        LocalDateTime friday=LocalDateTime.of(2026,1,16,16,0);
+        JSONObject cinema=CalendarWrite.parse("add calendar event Cinema tomorrow at seven thirty p.m. for 90 minutes",friday);
+        assert cinema.getString("event").equals("Cinema");
+        assert cinema.getString("start").equals("2026-01-17T19:30");
+        assert cinema.getInt("minutes")==90 && !cinema.getBoolean("allDay");
+        assert CalendarWrite.parse("add cinema tomorrow at 19:30 to my calendar",friday)
+                .getString("start").equals("2026-01-17T19:30");
+        assert CalendarWrite.parse("schedule biology test next Tuesday",friday).getBoolean("allDay");
+        boolean ambiguous=false;
+        try { CalendarWrite.parse("schedule cinema tomorrow at seven",friday); }
+        catch (IllegalArgumentException expected) { ambiguous=true; }
+        assert ambiguous;
+        assert Routine.due(friday.withHour(7),true,"07:00","09:00",false,"17:00",false,"20:00").equals("morning");
+        assert Routine.due(friday.plusDays(1).withHour(7),true,"07:00","09:00",false,"17:00",false,"20:00").isEmpty();
+        assert Routine.due(friday.plusDays(1).withHour(9),true,"07:00","09:00",false,"17:00",false,"20:00").equals("morning");
+        assert Routine.due(friday.withHour(17),false,"07:00","09:00",true,"17:00",false,"20:00").equals("study");
+        assert Routine.due(friday.withHour(20),false,"07:00","09:00",false,"17:00",true,"20:00").equals("evening");
+        assert HomeSync.valid("https://script.google.com/macros/s/abc_123/exec","aa".repeat(32));
+        assert !HomeSync.valid("https://script.google.com.other.example/macros/s/a/exec","aa".repeat(32));
+        assert !OnlineBrief.officialPage("https://user@www.example.com/");
+        assert OnlineBrief.officialPage("https://www.example.com/ski/lifts");
+        JSONArray cards=Study.fromNotes("Mitosis: Cell division that produces two genetically identical cells.\nATP is a molecule that carries energy.");
+        Study quiz=new Study();
+        assert quiz.start(cards).contains("2 flashcards");
+        assert quiz.command("show answer").contains("Cell division");
+        assert quiz.command("next card").contains("ATP");
+        assert quiz.command("next card").contains("last card");
+        JSONArray merged=HomeSync.merge(new JSONArray("[{\"id\":\"123\",\"title\":\"Old\"}]"),
+                new JSONArray("[{\"id\":\"123\",\"title\":\"New\"},{\"id\":\"456\",\"title\":\"Other\"}]"));
+        assert merged.length()==2 && "New".equals(merged.getJSONObject(0).getString("title"));
+        System.out.println("Calendar parsing and confirmation data, briefing scheduling, flashcards and sync checks passed.");
+        if (args.length>0 && args[0].equals("--online")) {
+            JSONObject places=Network.json("https://geocoding-api.open-meteo.com/v1/search?count=1&name=Pardubice");
+            assert places.getJSONArray("results").getJSONObject(0).getString("name").equals("Pardubice");
+            String feed=Network.online("https://feeds.bbci.co.uk/news/rss.xml",null,null,null,null);
+            assert feed.contains("<item>") && feed.contains("<title>");
+            JSONObject road=Network.json("https://routing.openstreetmap.de/routed-car/route/v1/driving/15.779,50.034;14.421,50.087?overview=false&steps=false");
+            assert road.getJSONArray("routes").getJSONObject(0).getDouble("distance")>90000;
+            System.out.println("Pardubice geocoding, BBC RSS and public road routing responded.");
+        }
+    }
+}
