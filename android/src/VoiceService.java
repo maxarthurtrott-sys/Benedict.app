@@ -7,7 +7,7 @@ import android.os.*;
 import android.speech.tts.*;
 import org.vosk.Model;
 import org.vosk.Recognizer;
-import org.json.JSONObject;
+import org.json.*;
 import java.io.*;
 import java.util.*;
 import java.util.concurrent.*;
@@ -39,6 +39,11 @@ public final class VoiceService extends Service {
     private long followUntil, alarm;
     String question = "", reply = "What can I help with?", activeMic="", linkUrl="", linkTitle="";
     private boolean destroyed;
+    private JSONArray voiceCatalog=new JSONArray();
+    private final SharedPreferences.OnSharedPreferenceChangeListener voiceSettings=(prefs,key)->{
+        if ("voiceName".equals(key) || "speechRate".equals(key))
+            ui.post(()->{ if (!destroyed && voiceChecked) applyVoice(); });
+    };
 
     void render() { if (actor!=null) actor.run(); }
     String state() {
@@ -53,6 +58,7 @@ public final class VoiceService extends Service {
     @Override public void onCreate() {
         super.onCreate();
         assistant = new Assistant(this);
+        assistant.prefs.registerOnSharedPreferenceChangeListener(voiceSettings);
         NotificationChannel channel = new NotificationChannel(CHANNEL,"Voice listening",NotificationManager.IMPORTANCE_LOW);
         channel.setDescription("Shows when the room microphone is active and lets you stop it.");
         getSystemService(NotificationManager.class).createNotificationChannel(channel);
@@ -96,6 +102,16 @@ public final class VoiceService extends Service {
         if (speaker==null) return;
         String name=assistant.prefs.getString("voiceName","");
         List<Voice> candidates=voices();
+        JSONArray catalog=new JSONArray();
+        for (Voice candidate : candidates) {
+            if (catalog.length()>=60) break;
+            try {
+                catalog.put(new JSONObject().put("name",candidate.getName())
+                        .put("label",candidate.getLocale().getDisplayName(Locale.ENGLISH)+" · "+candidate.getName())
+                        .put("online",candidate.isNetworkConnectionRequired()));
+            } catch (JSONException ignored) {}
+        }
+        voiceCatalog=catalog;
         Voice chosen=null;
         for (Voice candidate : candidates) {
             if (candidate.getName().equals(name)) { chosen=candidate; break; }
@@ -121,6 +137,8 @@ public final class VoiceService extends Service {
             cpu.acquire();
             int idNow = ++session;
             listening = true;
+            assistant.prefs.edit().putBoolean("listeningBeforeRestart",true).apply();
+            getSystemService(NotificationManager.class).cancel(RestartNotice.ID);
             ready = false;
             activeMic="";
             render();
@@ -136,6 +154,7 @@ public final class VoiceService extends Service {
     void stopListening() {
         ++session;
         listening = ready = false;
+        assistant.prefs.edit().putBoolean("listeningBeforeRestart",false).apply();
         activeMic="";
         if (speaker!=null) speaker.setAudioAttributes(MicRoute.output(false));
         silence();
@@ -269,7 +288,7 @@ public final class VoiceService extends Service {
             return;
         }
         if (busy) return;
-        if (q.contains("timer")) {
+        if (q.matches("^(?:(?:set|start|cancel|stop) .*)?timer(?: .*)?$")) {
             if (q.contains("cancel") || q.contains("stop")) {
                 alarm=0; announce("Timer cancelled."); return;
             }
@@ -358,12 +377,22 @@ public final class VoiceService extends Service {
             SharedPreferences p=assistant.prefs;
             LocalDateTime now=LocalDateTime.now();
             String today=now.toLocalDate().toString();
+            assistant.homeSync.deviceStatus(listening && ready,voiceReady,voiceCatalog);
             if ((actor!=null || listening) && (p.contains("homeBridge") || p.contains("teamsRefresh")) &&
-                    (background==null || background.isDone())) background=updating.submit(assistant::refresh);
+                    (background==null || background.isDone())) background=updating.submit(()->{
+                assistant.refresh();
+                ui.post(()->{ if (!destroyed) render(); });
+            });
             if (!speaking && !busy) {
                 if (alarm>0 && SystemClock.elapsedRealtime()>=alarm) {
                     alarm=0; announce("Time's up.");
                 } else if (actor!=null || listening) {
+                    String reminder=voiceReady ? assistant.reminders.takeDue(Instant.now()) : "";
+                    if (!reminder.isEmpty()) {
+                        announce(reminder);
+                        ui.postDelayed(this,10000);
+                        return;
+                    }
                     String routine=Routine.due(now,p.getBoolean("morning",false),p.getString("at","07:00"),
                             p.getString("weekendAt","09:00"),p.getBoolean("studyReminder",false),
                             p.getString("studyAt","17:00"),p.getBoolean("evening",false),p.getString("eveningAt","20:00"));
@@ -384,6 +413,7 @@ public final class VoiceService extends Service {
         ui.removeCallbacksAndMessages(null);
         if (speaker!=null) { speaker.stop(); speaker.shutdown(); }
         if (cpu.isHeld()) cpu.release();
+        assistant.prefs.unregisterOnSharedPreferenceChangeListener(voiceSettings);
         updating.shutdownNow();
         commands.shutdownNow();
         recording.shutdownNow();

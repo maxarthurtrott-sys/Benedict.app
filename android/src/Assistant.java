@@ -19,6 +19,7 @@ final class Assistant {
     final Teams teams;
     final OnlineBrief online;
     final Study study=new Study();
+    final SpokenReminders reminders;
     String linkUrl="", linkTitle="";
     private String previousLink="", previousTitle="";
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm");
@@ -35,6 +36,7 @@ final class Assistant {
         this.app = app;
         prefs = app.getSharedPreferences("benedict",Context.MODE_PRIVATE);
         homeSync=new HomeSync(prefs);
+        reminders=new SpokenReminders(prefs);
         teams=new Teams(prefs);
         online=new OnlineBrief(prefs);
     }
@@ -104,7 +106,7 @@ final class Assistant {
 
     private JSONArray available(boolean school) throws JSONException {
         String key=school ? "school" : "tasks";
-        JSONArray shared=list(school ? "syncedSchool" : "syncedTasks");
+        JSONArray shared=homeSync.items(key);
         if (school) shared=HomeSync.merge(shared,list("teamsItems"));
         return HomeSync.merge(list(key),shared);
     }
@@ -272,6 +274,60 @@ final class Assistant {
         return report.trim();
     }
 
+    private synchronized boolean markLocalDone(String list,String id) throws JSONException {
+        JSONArray entries=list(list);
+        for (int i=0;i<entries.length();i++) {
+            JSONObject item=entries.getJSONObject(i);
+            if (id.equals(item.getString("id"))) {
+                item.put("done",true);
+                prefs.edit().putString(list,entries.toString()).apply();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String spokenSetting(String q) throws JSONException {
+        Matcher change=Pattern.compile("^(?:(turn on|turn off|enable|disable) (?:my |the )?(morning briefing|evening briefing|study reminder|weather|headlines|weekday bus)|(?:move|set|change) (?:my |the )?(weekday briefing|weekend briefing|evening briefing|study reminder) (?:to|for|at) (.+))$").matcher(q);
+        if (!change.matches()) return null;
+        JSONObject setting=new JSONObject();
+        String label;
+        if (change.group(1)!=null) {
+            label=change.group(2);
+            String key;
+            switch (label) {
+                case "morning briefing": key="morning"; break;
+                case "evening briefing": key="evening"; break;
+                case "study reminder": key="studyReminder"; break;
+                case "weather": key="briefWeather"; break;
+                case "headlines": key="briefNews"; break;
+                default: key="commute";
+            }
+            boolean on=change.group(1).equals("turn on") || change.group(1).equals("enable");
+            setting.put(key,on);
+            homeSync.configure(setting);
+            return label+" is "+(on?"on.":"off.");
+        }
+        label=change.group(3);
+        String key=label.equals("weekday briefing")?"at":label.equals("weekend briefing")?"weekendAt":
+                label.equals("evening briefing")?"eveningAt":"studyAt";
+        LocalTime time;
+        try {
+            String spoken=change.group(4);
+            try { time=CalendarWrite.time(spoken); }
+            catch (IllegalArgumentException ambiguous) {
+                if (!spoken.matches("(?:[1-9]|1[0-2]|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"))
+                    throw ambiguous;
+                time=CalendarWrite.time(spoken+(key.equals("at") || key.equals("weekendAt")?" am":" pm"));
+            }
+        } catch (IllegalArgumentException | DateTimeException invalid) {
+            return "Say the time, for example set weekend briefing to ten a.m.";
+        }
+        String enabled=key.equals("at") || key.equals("weekendAt")?"morning":key.equals("studyAt")?"studyReminder":"evening";
+        homeSync.configure(setting.put(key,time.format(CLOCK)).put(enabled,true));
+        return "I'll read the "+label+" at "+time.format(DateTimeFormatter.ofPattern("h:mm a",Locale.UK))+".";
+    }
+
     String answer(String phrase) throws Exception {
         linkUrl=linkTitle="";
         String q = phrase.toLowerCase(Locale.ENGLISH).trim().replaceAll("[.?!]+$","");
@@ -302,6 +358,11 @@ final class Assistant {
             draft = null;
             if (proposal==null || expires.isBefore(Instant.now())) return "Nothing is waiting for confirmation.";
             if (q.matches("cancel|no|never mind")) return "Cancelled.";
+            if (proposal.optBoolean("spokenReminder")) {
+                return reminders.add(proposal,Instant.now(),ZoneId.systemDefault())
+                        ? "I'll remind you to "+proposal.getString("event")+" on "+proposal.getString("label")+"."
+                        : "Choose another time. The reminder could not be saved.";
+            }
             if (proposal.has("event")) {
                 long id=proposal.getLong("calendarId");
                 try {
@@ -310,19 +371,18 @@ final class Assistant {
                 } catch (IllegalArgumentException invalid) { return invalid.getMessage(); }
             }
             String key = proposal.has("title") ? "school" : "tasks";
+            boolean complete = proposal.optBoolean("complete");
+            String id=proposal.getString("id");
+            if (homeSync.paired() && (!complete || homeSync.contains(key,id))) {
+                try { homeSync.queue(key,proposal,complete); }
+                catch (IllegalStateException full) { return full.getMessage(); }
+                if (!complete) return "Saved. It will sync to your main Benedict.";
+                markLocalDone(key,id);
+                return "Marked done. It will sync to your main Benedict.";
+            }
+            if (complete) return markLocalDone(key,id) ? "Marked done on this phone." : "I couldn't find that item.";
             synchronized (this) {
-                JSONArray entries = list(key);
-                if (proposal.optBoolean("complete")) {
-                    for (int i=0; i<entries.length(); i++) {
-                        JSONObject item=entries.getJSONObject(i);
-                        if (item.getString("id").equals(proposal.getString("id"))) {
-                            item.put("done",true);
-                            prefs.edit().putString(key,entries.toString()).apply();
-                            return "Marked done on this phone.";
-                        }
-                    }
-                    return "I couldn't find that item.";
-                }
+                JSONArray entries=list(key);
                 entries.put(proposal);
                 prefs.edit().putString(key,entries.toString()).apply();
             }
@@ -343,11 +403,25 @@ final class Assistant {
                 return invalid instanceof DateTimeException ? "Choose a valid date and clock time." : invalid.getMessage();
             }
         }
+        String control=spokenSetting(q);
+        if (control!=null) return control;
+        if (q.startsWith("remind me to ") && q.contains(" at ")) {
+            String spoken=phrase.trim().replaceFirst("(?i)^remind me to ","schedule ").replaceFirst("[?!]+$","");
+            try {
+                JSONObject proposal=CalendarWrite.parse(spoken,LocalDateTime.now());
+                if (proposal.optBoolean("allDay")) return "Include the day and time. Say remind me to pack tomorrow at eight a.m.";
+                expires=Instant.now().plusSeconds(45);
+                draft=proposal.put("spokenReminder",true);
+                return "Remind you to "+proposal.getString("event")+" on "+proposal.getString("label")+"? Say confirm or cancel.";
+            } catch (IllegalArgumentException | DateTimeException invalid) {
+                return "Give me a future day and time, including a.m. or p.m. For example, remind me to pack tomorrow at eight a.m.";
+            }
+        }
         Matcher done = Pattern.compile("^(?:mark |complete |finish )(?:the )?(?:task )?(.+?)(?: as done| done| complete)?$").matcher(q);
         if (done.matches()) {
             List<JSONObject> matches=new ArrayList<>();
             for (String key : new String[]{"tasks","school"}) {
-                JSONArray items=list(key);
+                JSONArray items=HomeSync.merge(list(key),homeSync.items(key));
                 for (int i=0;i<items.length();i++) {
                     JSONObject item=items.getJSONObject(i);
                     if (!item.optBoolean("done") && done.group(1).equalsIgnoreCase(item.optString("title",item.optString("text"))))
@@ -359,19 +433,24 @@ final class Assistant {
             draft=matches.get(0).put("complete",true);
             return "Mark "+done.group(1)+" done? Say confirm or cancel.";
         }
-        q=q.replaceFirst("^add (?:a |an )?(.+?) (test|assignment) (today|tomorrow)$","add $2 $1 $3");
-        Matcher add = Pattern.compile("^(?:add (?:a |an )?(test|homework|assignment|task)(?: called)?|remind me to) (.+?)(?: (today|tomorrow))?$").matcher(q);
+        String days="today|tomorrow|(?:next )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|\\d{4}-\\d{2}-\\d{2}";
+        q=q.replaceFirst("^add (?:a |an )?(.+?) (test|assignment) ("+days+")$","add $2 $1 $3");
+        Matcher add = Pattern.compile("^(?:add (?:a |an )?(test|homework|assignment|task)(?: called)?|remind me to) (.+?)(?: ("+days+"))?$").matcher(q);
         if (add.matches()) {
             String type = add.group(1);
             boolean school = type!=null && !type.equals("task");
             String title = add.group(2);
             String date = add.group(3);
-            if (school && date==null) return "Say add test, the subject, and today or tomorrow.";
-            if (title.matches(".*\\bat \\w+.*")) return "I save untimed tasks. Use a timer for a timed alert.";
+            if (school && date==null) return "Say add test, the subject, and the day it’s due.";
+            if (title.length()>160) return "Keep the title under 160 characters.";
+            String due="";
+            if (date!=null) {
+                try { due=CalendarWrite.parse("schedule item "+date,LocalDateTime.now()).getString("start").substring(0,10); }
+                catch (IllegalArgumentException | DateTimeException invalid) { return "Choose a future due date."; }
+            }
             expires = Instant.now().plusSeconds(40);
             draft = new JSONObject().put("id",UUID.randomUUID().toString()).put("type",type)
-                    .put(school?"title":"text",title).put(school?"date":"due",date==null ? "" :
-                            LocalDate.now().plusDays(date.equals("tomorrow")?1:0).toString());
+                    .put(school?"title":"text",title).put(school?"date":"due",due);
             return "Save "+title+(date==null?"":" for "+date)+"? Say confirm or cancel.";
         }
         if (q.matches(".*\\b(briefing|brief me|good morning|start my day)\\b.*"))

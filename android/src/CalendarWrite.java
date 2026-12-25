@@ -41,7 +41,7 @@ final class CalendarWrite {
                 .put("minutes",minutes).put("label",label);
     }
 
-    private static LocalTime time(String input) {
+    static LocalTime time(String input) {
         String value=input.toLowerCase(Locale.ROOT).replace(".","").trim().replaceAll("([ap])\\s+m$","$1m");
         if (value.equals("noon")) return LocalTime.NOON;
         if (value.equals("midnight")) return LocalTime.MIDNIGHT;

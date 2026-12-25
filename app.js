@@ -1289,7 +1289,18 @@ studyPdf.addEventListener("change", async () => {
     if (studyPdf.files[0] === file || !studyPdf.files.length) saveSchool.disabled = false;
   }
 });
-scheduleHomeSync = initHomeSync(getSchoolItems, getTasks);
+scheduleHomeSync = initHomeSync({
+  getSchool: getSchoolItems, getTasks,
+  saveSchool(items) {
+    localStorage.setItem(SCHOOL_KEY, JSON.stringify(items));
+    renderSchool();
+  },
+  saveTasks(tasks) {
+    localStorage.setItem(TASKS_KEY, JSON.stringify(tasks));
+    renderTasks();
+    if (planOpened) renderDayPlan();
+  },
+});
 renderSchool();
 loadAndRender();
 
