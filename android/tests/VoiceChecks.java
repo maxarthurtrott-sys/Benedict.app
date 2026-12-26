@@ -50,6 +50,27 @@ public final class VoiceChecks {
         assert Assistant.greeting(LocalTime.of(9,0)).equals("Good morning, Max.");
         assert Assistant.greeting(LocalTime.of(19,0)).equals("Good evening, Max.");
         assert Assistant.farewell("Good buy.");
+        assert Conversation.thanks("thanks thats all");
+        assert Conversation.thanks("thank you, benedict");
+        assert Conversation.close("Thanks, that's all.");
+        assert !Conversation.close("thanks for the bus, when is the next one");
+        assert Conversation.interrupt("hey benedict stop alarm");
+        assert !Conversation.interrupt("the alarm will stop");
+        assert Conversation.recommendationType("what are your top book recommendations").equals("books");
+        assert Conversation.recommendationType("what is a good family movie for christmas").equals("christmas");
+        assert Conversation.recommendation("christmas",0).contains("Arthur Christmas");
+        assert !Conversation.recommendation("books",1).equals(Conversation.recommendation("books",0));
+        TransitQuestion next=TransitQuestion.parse("what time is the next bus to town");
+        assert next.destination.equals("town") && !next.arrival;
+        TransitQuestion arrive=TransitQuestion.parse("what time can i be in town");
+        assert arrive.destination.equals("town") && arrive.arrival;
+        TransitQuestion line=TransitQuestion.parse("when is the next line 15 to palackeho from home");
+        assert line.line.equals("15") && line.destination.equals("town") && line.origin.equals("home");
+        TransitQuestion reach=TransitQuestion.parse("what time does the 15 reach palackeho");
+        assert reach.arrival && reach.line.equals("15") && reach.destination.equals("town");
+        assert TransitQuestion.parse("when is the next bus")==null;
+        assert TransitQuestion.parse("bus departures")==null;
+        assert TransitQuestion.matchStop("palackeho",Collections.singletonMap(TransitQuestion.TOWN,"town")).equals(TransitQuestion.TOWN);
         assert Network.privateIP("192.168.1.5");
         assert !Network.privateIP("192.168.1.5:11434");
         assert !Network.privateIP("8.8.8.8");
@@ -73,6 +94,10 @@ public final class VoiceChecks {
                 new JSONObject().put("startTime",timestamp).put("endTime","2026-03-19T13:30:00Z")
                 .put("legs",new JSONArray().put(leg))));
         assert Network.journeys(plan,now,5).get(0).contains("13:55");
+        String townArrive=Network.journeys(plan,now,5,TransitQuestion.TOWN,true,"4").get(0);
+        assert townArrive.startsWith("You could be at Palackého at ") && townArrive.contains("14:30");
+        assert townArrive.contains("Line 4");
+        assert Network.journeys(plan,now,5,TransitQuestion.TOWN,true,"15").isEmpty();
         leg.put("cancelled",true);
         assert Network.journeys(plan,now,5).isEmpty();
         System.out.println("Microphone, wake phrase, timer, Pi address, departures and routing checks passed.");
@@ -82,6 +107,10 @@ public final class VoiceChecks {
             String square=to.get("Pardubice,Masarykovo nám.");
             if(station==null || square==null) throw new AssertionError("Missing Pardubice stop");
             System.out.println(Network.departures(station,Network.STATION));
+            String centre=Network.search(TransitQuestion.TOWN).get(TransitQuestion.TOWN);
+            if(centre==null) throw new AssertionError("Missing Pardubice town stop");
+            System.out.println(Network.route(station,centre,0,TransitQuestion.TOWN,true,""));
+            System.out.println(Network.departures(centre,TransitQuestion.TOWN));
             System.out.println(Network.route(station,square,5));
         }
     }

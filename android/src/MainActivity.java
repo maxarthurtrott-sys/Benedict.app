@@ -66,6 +66,11 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT>=33) registerReceiver(battery,filter,Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(battery,filter);
     }
+    @Override protected void onResume() {
+        super.onResume();
+        if (prefs.getBoolean("wakeAlarm",false) || prefs.getLong("wakeOnce",0)>0) MorningAlarm.schedule(this);
+    }
+
     @Override protected void onStop() {
         unregisterReceiver(battery);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -192,7 +197,10 @@ public final class MainActivity extends Activity {
         send.setVisibility(View.GONE);
         mic=button(card,"Start listening",17,true,this::microphone);
         mic.setTextSize(16); mic.setMinHeight(dp(51));
-        stop=button(card,"Stop reply",8,true,()->{ if(service!=null)service.silence(); });
+        stop=button(card,"Stop reply",8,true,()->{
+            if (AlarmTone.ringing) MorningAlarm.stop(this);
+            else if (service!=null) service.silence();
+        });
         LinearLayout form=stack(body,true,15);
         input=field(form,"Ask Benedict…","",0);
         input.setImeOptions(EditorInfo.IME_ACTION_SEND);
@@ -219,7 +227,8 @@ public final class MainActivity extends Activity {
         status.setTextColor(active?MINT:SOFT);
         mic.setText(active?"Stop listening":"Start listening"); mic.setEnabled(service!=null);
         accent(mic,active);
-        stop.setVisibility(service!=null && (service.speaking||service.busy)?View.VISIBLE:View.GONE);
+        stop.setText(AlarmTone.ringing?"Stop alarm":"Stop reply");
+        stop.setVisibility(AlarmTone.ringing || service!=null && (service.speaking||service.busy)?View.VISIBLE:View.GONE);
         if (service==null) return;
         heard.setText(service.question);
         heard.setVisibility(service.question.isEmpty()?View.GONE:View.VISIBLE);
@@ -230,7 +239,7 @@ public final class MainActivity extends Activity {
         send.setEnabled(!service.busy);
         tip.setText(service.voiceChecked && !service.voiceReady ?
                 "No English voice is ready. Install one in Android text-to-speech settings." :
-                active?"Wait for the reply before asking your next question.":"Say “Hey Benedict” after starting the microphone. Or type a question above.");
+                active?"Say “Hey Benedict, stop” to interrupt a reply.":"Say “Hey Benedict” after starting the microphone. Or type a question above.");
     }
 
     private void microphone() {
@@ -321,6 +330,22 @@ public final class MainActivity extends Activity {
         routineTime("Study reminder","studyAt","17:00");
         switcher("Preview tomorrow in the evening","evening",false);
         routineTime("Evening briefing","eveningAt","20:00");
+        section("Morning alarm","The wake alarm uses the weekday and weekend morning times above. If you also enable the briefing, Benedict can read it after the alarm stops while the app is open or listening.");
+        switcher("Ring a wake alarm at morning time","wakeAlarm",false);
+        if (!MorningAlarm.allowed(this))
+            button(body,"Allow exact alarms",8,true,this::openAlarmPermission);
+        if (!MorningAlarm.noticesAllowed(this))
+            button(body,"Allow alarm notifications",8,true,()->startActivity(
+                    new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));
+        button(body,"Show next alarm",8,true,()->{
+            MorningAlarm.schedule(this);
+            String next=MorningAlarm.label(this);
+            toast(next.isEmpty()?"There is no alarm scheduled.":"Next alarm "+next+".");
+        });
+        button(body,"Test alarm sound",8,true,()->{
+            if (!MorningAlarm.noticesAllowed(this)) { toast("Please allow notifications first."); return; }
+            startForegroundService(new Intent(this,AlarmTone.class).setAction(MorningAlarm.TEST));
+        });
         section("Calendar & school","Read Android calendars and choose where confirmed events are saved. Add your Google account to Android and turn on Calendar sync for your main phone to see them.");
         if (checkSelfPermission(Manifest.permission.READ_CALENDAR)!=PackageManager.PERMISSION_GRANTED)
             button(body,"Allow reading my calendar",10,true,()->requestPermissions(new String[]{Manifest.permission.READ_CALENDAR},CAL));
@@ -341,6 +366,7 @@ public final class MainActivity extends Activity {
         stopPicker("board","Departures",Network.STATION);
         stopPicker("home","Home","");
         stopPicker("schoolStop","School","");
+        stopPicker("town","Town",TransitQuestion.TOWN);
         int walk=prefs.getInt("walk",5);
         button(body,"Walk to the stop  ·  "+walk+" min",8,true,()->{
             NumberPicker picker=new NumberPicker(this);
@@ -393,6 +419,15 @@ public final class MainActivity extends Activity {
         section("App updates","Installed version "+AppUpdates.installed(this).versionName+". Android asks you to approve each APK update.");
         button(body,"Check for app updates",8,true,this::checkAppUpdates);
         button(body,"Done",12,true,this::home);
+    }
+
+    private void openAlarmPermission() {
+        if (Build.VERSION.SDK_INT<31) return;
+        try {
+            startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:"+getPackageName())));
+        } catch (ActivityNotFoundException unavailable) {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())));
+        }
     }
 
     private void checkAppUpdates() {

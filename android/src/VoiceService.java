@@ -35,19 +35,37 @@ public final class VoiceService extends Service {
     private volatile int session;
     private volatile boolean paused;
     private volatile long resumeAfter;
-    boolean listening, ready, busy, speaking, voiceReady, voiceChecked;
+    private static final long FOLLOW_WINDOW=30_000;
+    volatile boolean speaking;
+    boolean listening, ready, busy, voiceReady, voiceChecked;
     private int turn;
     private long followUntil, alarm, timerFollowUntil;
     String question = "", reply = "What can I help with?", activeMic="", linkUrl="", linkTitle="";
-    private boolean destroyed;
+    private boolean destroyed, askedToRepeat;
     private JSONArray voiceCatalog=new JSONArray();
     private final SharedPreferences.OnSharedPreferenceChangeListener voiceSettings=(prefs,key)->{
+        if (MorningAlarm.scheduleKey(key)) MorningAlarm.schedule(this);
         if ("voiceName".equals(key) || "speechRate".equals(key))
             ui.post(()->{ if (!destroyed && voiceChecked) applyVoice(); });
     };
 
+    private final BroadcastReceiver alarmUpdates=new BroadcastReceiver() {
+        @Override public void onReceive(Context app,Intent intent) {
+            if (intent.getBooleanExtra("briefing",false) &&
+                    assistant.prefs.getBoolean("morning",false) && (listening || actor!=null)) {
+                String today=LocalDate.now().toString();
+                if (!today.equals(assistant.prefs.getString("lastDay",""))) {
+                    assistant.prefs.edit().putString("lastDay",today).apply();
+                    run("","morning");
+                }
+            } else if (AlarmTone.ringing && speaking) silence();
+            render();
+        }
+    };
+
     void render() { if (actor!=null) actor.run(); }
     String state() {
+        if (AlarmTone.ringing) return "Alarm ringing";
         if (busy) return "Checking…";
         if (speaking) return "Speaking";
         if (!listening) return "Microphone off";
@@ -60,6 +78,10 @@ public final class VoiceService extends Service {
         super.onCreate();
         assistant = new Assistant(this);
         assistant.prefs.registerOnSharedPreferenceChangeListener(voiceSettings);
+        IntentFilter alarmEvents=new IntentFilter(MorningAlarm.CHANGED);
+        if (Build.VERSION.SDK_INT>=33) registerReceiver(alarmUpdates,alarmEvents,Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(alarmUpdates,alarmEvents,getPackageName()+".INTERNAL_ALARM",null);
+        if (assistant.prefs.getBoolean("wakeAlarm",false) || assistant.prefs.getLong("wakeOnce",0)>0) MorningAlarm.schedule(this);
         NotificationChannel channel = new NotificationChannel(CHANNEL,"Voice listening",NotificationManager.IMPORTANCE_LOW);
         channel.setDescription("Shows when the room microphone is active and lets you stop it.");
         getSystemService(NotificationManager.class).createNotificationChannel(channel);
@@ -193,7 +215,7 @@ public final class VoiceService extends Service {
 
     private void listen(int id) {
         Model model=null;
-        Recognizer recognizer=null;
+        Recognizer recognizer=null, interrupter=null;
         AudioRecord mic=null;
         MicRoute route=new MicRoute(getSystemService(AudioManager.class),assistant.prefs.getInt("mic",MicRoute.AUTO));
         String error="Could not load the speech model. Check free space and restart.";
@@ -202,6 +224,12 @@ public final class VoiceService extends Service {
             if (session!=id) return;
             model = new Model(path);
             recognizer = new Recognizer(model,16000f);
+            try {
+                interrupter=new Recognizer(model,16000f,
+                        "[\"hey benedict stop\",\"hey benedict wait\",\"hey benedict pause\",\"hey benedict stop alarm\",\"[unk]\"]");
+            } catch (IOException | RuntimeException unavailable) {
+                // Normal speech remains available if this model has no dynamic grammar.
+            }
             if (session!=id) return;
             error = "Could not open the microphone. Close other recording apps and try again.";
             int size = AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
@@ -218,7 +246,7 @@ public final class VoiceService extends Service {
             short[] samples = new short[1600];
             int tail=0;
             ArrayDeque<short[]> lead = new ArrayDeque<>();
-            boolean reset=false;
+            int mode=-1, audibleFrames=0;
             while (session==id) {
                 int count=mic.read(samples,0,samples.length);
                 if (count<=0) throw new IOException();
@@ -239,25 +267,40 @@ public final class VoiceService extends Service {
                         render();
                     });
                 }
-                if (paused || SystemClock.elapsedRealtime()<resumeAfter) {
-                    if (!reset) { recognizer.reset(); lead.clear(); tail=0; reset=true; }
-                    continue;
+                boolean interrupting=speaking || AlarmTone.ringing;
+                int nextMode=interrupting && interrupter!=null ? 1 :
+                        paused || interrupting || SystemClock.elapsedRealtime()<resumeAfter ? 0 : 2;
+                if (mode!=nextMode) {
+                    recognizer.reset();
+                    if (interrupter!=null) interrupter.reset();
+                    lead.clear();
+                    tail=audibleFrames=0;
+                    mode=nextMode;
                 }
-                reset=false;
-                for (int i=0; i<count; i++) if (Math.abs(samples[i])>105) { tail=19; break; }
+                if (mode==0) continue;
+                Recognizer current=mode==1?interrupter:recognizer;
+                for (int i=0; i<count; i++) if (Math.abs(samples[i])>105) {
+                    tail=19;
+                    audibleFrames++;
+                    break;
+                }
                 if (tail==0) {
                     lead.add(Arrays.copyOf(samples,count));
                     if (lead.size()>3) lead.removeFirst();
+                    audibleFrames=0;
                     continue;
                 }
                 tail--;
                 while (!lead.isEmpty()) {
                     short[] previous=lead.removeFirst();
-                    recognizer.acceptWaveForm(previous,previous.length);
+                    current.acceptWaveForm(previous,previous.length);
                 }
-                if (recognizer.acceptWaveForm(samples,count)) {
-                    String raw=new JSONObject(recognizer.getResult()).optString("text");
-                    if (!raw.isEmpty()) ui.post(() -> heard(id,raw));
+                if (current.acceptWaveForm(samples,count)) {
+                    String raw=new JSONObject(current.getResult()).optString("text");
+                    if (mode==1 && Conversation.interrupt(raw)) ui.post(()->interrupt(id));
+                    if (mode==2 && !raw.isEmpty()) ui.post(()->heard(id,raw));
+                    if (mode==2 && raw.isEmpty() && audibleFrames>=5) ui.post(()->unheard(id));
+                    audibleFrames=0;
                 }
             }
         } catch (Exception | LinkageError failure) {
@@ -269,20 +312,48 @@ public final class VoiceService extends Service {
                 mic.release();
             }
             route.close();
+            if (interrupter!=null) interrupter.close();
             if (recognizer!=null) recognizer.close();
             if (model!=null) model.close();
         }
     }
 
+    private void interrupt(int id) {
+        if (id!=session) return;
+        if (AlarmTone.ringing) {
+            MorningAlarm.stop(this);
+        } else if (speaking) {
+            silence();
+            followUntil=SystemClock.elapsedRealtime()+FOLLOW_WINDOW;
+            askedToRepeat=false;
+            reply="I am listening, Max.";
+            render();
+            ui.postDelayed(this::render,FOLLOW_WINDOW+100);
+        }
+    }
+
+    private void unheard(int id) {
+        long now=SystemClock.elapsedRealtime();
+        if (id!=session || paused || AlarmTone.ringing || askedToRepeat || now<resumeAfter || now>=followUntil) return;
+        askedToRepeat=true;
+        silence();
+        question="Listening";
+        say(turn,"I could not make out the words, Max. Could you say that again?",true);
+    }
+
     private void heard(int id,String raw) {
         long now=SystemClock.elapsedRealtime();
-        if (id!=session || paused || now<resumeAfter) return;
+        if (id!=session || paused || AlarmTone.ringing || now<resumeAfter) return;
         String command=Assistant.heard(raw,now<followUntil);
         if (command!=null) ask(command);
     }
 
     void ask(String raw) {
         String q=raw.trim().toLowerCase(Locale.ENGLISH).replaceAll("[?!.]+$","");
+        if (q.matches("stop(?: (?:the |my )?alarm)?|dismiss(?: the)? alarm") && AlarmTone.ringing) {
+            MorningAlarm.stop(this);
+            return;
+        }
         if (q.matches("mute|stop listening|mute microphone")) {
             stopListening();
             reply="Microphone off.";
@@ -357,6 +428,7 @@ public final class VoiceService extends Service {
     private void run(String raw,String routine) {
         silence();
         int id=turn;
+        askedToRepeat=false;
         boolean scheduled=!routine.isEmpty();
         paused=busy=true;
         linkUrl=linkTitle="";
@@ -373,7 +445,7 @@ public final class VoiceService extends Service {
                 linkUrl=address;
                 linkTitle=title;
                 if (text.isEmpty()) { question=""; reply="What can I help with?"; silence(); return; }
-                say(id,text,!scheduled && !Assistant.farewell(raw));
+                say(id,text,(!scheduled || routine.equals("morning")) && !Assistant.farewell(raw) && !Conversation.close(raw));
             });
         });
     }
@@ -417,7 +489,7 @@ public final class VoiceService extends Service {
     private void finish(int id,boolean follow) {
         if (id!=turn) return;
         resumeAfter=SystemClock.elapsedRealtime()+380;
-        long window=assistant.study.active() ? 30000 : 10000;
+        long window=assistant.study.active() ? 45_000 : FOLLOW_WINDOW;
         followUntil=follow && listening ? resumeAfter+window : 0;
         speaking=paused=false;
         render();
@@ -445,7 +517,7 @@ public final class VoiceService extends Service {
                     ui.post(()->{ if (!destroyed) render(); });
                 });
             }
-            if (!speaking && !busy) {
+            if (!speaking && !busy && !AlarmTone.ringing) {
                 if (alarm>0 && SystemClock.elapsedRealtime()>=alarm) {
                     ui.removeCallbacks(timerBell);
                     timerBell.run();
@@ -459,6 +531,9 @@ public final class VoiceService extends Service {
                     String routine=Routine.due(now,p.getBoolean("morning",false),p.getString("at","07:00"),
                             p.getString("weekendAt","09:00"),p.getBoolean("studyReminder",false),
                             p.getString("studyAt","17:00"),p.getBoolean("evening",false),p.getString("eveningAt","20:00"));
+                    if (routine.equals("morning") && p.getBoolean("wakeAlarm",false) &&
+                            MorningAlarm.allowed(VoiceService.this) && MorningAlarm.noticesAllowed(VoiceService.this))
+                        routine="";
                     String last=routine.equals("morning")?"lastDay":"lastRoutine_"+routine;
                     if (!routine.isEmpty() && !today.equals(p.getString(last,""))) {
                         p.edit().putString(last,today).apply();
@@ -477,6 +552,7 @@ public final class VoiceService extends Service {
         if (speaker!=null) { speaker.stop(); speaker.shutdown(); }
         if (cpu.isHeld()) cpu.release();
         assistant.prefs.unregisterOnSharedPreferenceChangeListener(voiceSettings);
+        unregisterReceiver(alarmUpdates);
         updating.shutdownNow();
         commands.shutdownNow();
         recording.shutdownNow();
