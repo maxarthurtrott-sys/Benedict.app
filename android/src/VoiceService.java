@@ -37,7 +37,7 @@ public final class VoiceService extends Service {
     private volatile long resumeAfter;
     boolean listening, ready, busy, speaking, voiceReady, voiceChecked;
     private int turn;
-    private long followUntil, alarm;
+    private long followUntil, alarm, timerFollowUntil;
     String question = "", reply = "What can I help with?", activeMic="", linkUrl="", linkTitle="";
     private boolean destroyed;
     private JSONArray voiceCatalog=new JSONArray();
@@ -155,6 +155,7 @@ public final class VoiceService extends Service {
     void stopListening() {
         ++session;
         listening = ready = false;
+        timerFollowUntil=0;
         assistant.prefs.edit().putBoolean("listeningBeforeRestart",false).apply();
         activeMic="";
         if (speaker!=null) speaker.setAudioAttributes(MicRoute.output(false));
@@ -289,18 +290,69 @@ public final class VoiceService extends Service {
             return;
         }
         if (busy) return;
-        if (q.matches("^(?:(?:set|start|cancel|stop) .*)?timer(?: .*)?$")) {
-            if (q.contains("cancel") || q.contains("stop")) {
-                alarm=0; announce("Timer cancelled."); return;
-            }
-            int minutes=Assistant.minutes(q);
-            if (minutes<1 || minutes>180) { announce("Try a timer for five minutes."); return; }
-            alarm=SystemClock.elapsedRealtime()+minutes*60000L;
-            announce("Timer set for "+minutes+" minutes. Keep listening on or leave the app open.");
-            return;
-        }
+        if (handleTimer(raw)) return;
         run(raw, "");
     }
+
+    private boolean handleTimer(String raw) {
+        String q=TimerDuration.normalize(raw);
+        if (TimerDuration.cancel(q)) {
+            boolean active=alarm>0;
+            alarm=timerFollowUntil=0;
+            ui.removeCallbacks(timerBell);
+            announce(active ? "The timer has been cancelled." : "There is no active timer.");
+            return true;
+        }
+        if (TimerDuration.status(q)) {
+            long left=alarm-SystemClock.elapsedRealtime();
+            long seconds=left>0 ? 1+(left-1)/1000 : 0;
+            long rounded=seconds<=Long.MAX_VALUE/1000 ? seconds*1000 : left;
+            announce(left>0 ? TimerDuration.spoken(rounded)+" remaining." : "There is no active timer.");
+            return true;
+        }
+        String duration=TimerDuration.command(q);
+        boolean awaiting=SystemClock.elapsedRealtime()<timerFollowUntil;
+        timerFollowUntil=0;
+        if (awaiting && q.matches("cancel|no|never mind")) {
+            announce("Cancelled.");
+            return true;
+        }
+        if (duration==null && !awaiting) return false;
+        long millis=TimerDuration.millis(duration==null?q:duration);
+        if (millis<1 && (duration==null || CalendarWrite.datedIntent(q))) return false;
+        assistant.clearFollowups();
+        if (millis<1) {
+            timerFollowUntil=SystemClock.elapsedRealtime()+45000;
+            silence();
+            question="Timer";
+            say(turn,"How long should I set the timer for?",true);
+            return true;
+        }
+        long now=SystemClock.elapsedRealtime();
+        if (millis>Long.MAX_VALUE-now) {
+            announce("That timer is too long to schedule. How long do you need?");
+            return true;
+        }
+        ui.removeCallbacks(timerBell);
+        alarm=now+millis;
+        // Handler time uses uptime; the tick loop also checks the elapsed-time deadline after a wake.
+        ui.postDelayed(timerBell,Math.min(millis,3_600_000L));
+        announce("I have set your timer for "+TimerDuration.spoken(millis)+".");
+        return true;
+    }
+
+    private final Runnable timerBell=new Runnable() {
+        @Override public void run() {
+            if (destroyed || alarm==0) return;
+            long left=alarm-SystemClock.elapsedRealtime();
+            if (left>0) ui.postDelayed(this,Math.min(left,3_600_000L));
+            else if (speaking || busy) ui.postDelayed(this,250);
+            else {
+                alarm=0;
+                announce("Your timer is complete, Max.");
+            }
+        }
+    };
 
     private void run(String raw,String routine) {
         silence();
@@ -321,7 +373,7 @@ public final class VoiceService extends Service {
                 linkUrl=address;
                 linkTitle=title;
                 if (text.isEmpty()) { question=""; reply="What can I help with?"; silence(); return; }
-                say(id,text,!scheduled);
+                say(id,text,!scheduled && !Assistant.farewell(raw));
             });
         });
     }
@@ -395,7 +447,8 @@ public final class VoiceService extends Service {
             }
             if (!speaking && !busy) {
                 if (alarm>0 && SystemClock.elapsedRealtime()>=alarm) {
-                    alarm=0; announce("Time's up.");
+                    ui.removeCallbacks(timerBell);
+                    timerBell.run();
                 } else if (actor!=null || listening) {
                     String reminder=voiceReady ? assistant.reminders.takeDue(Instant.now()) : "";
                     if (!reminder.isEmpty()) {
@@ -413,7 +466,7 @@ public final class VoiceService extends Service {
                     }
                 }
             }
-            ui.postDelayed(this,alarm>0 ? 1000 : 10000);
+            ui.postDelayed(this,10000);
         }
     };
 

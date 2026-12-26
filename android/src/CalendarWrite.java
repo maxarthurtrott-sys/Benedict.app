@@ -13,21 +13,58 @@ import java.util.*;
 import java.util.regex.*;
 
 final class CalendarWrite {
-    private static final Pattern COMMAND=Pattern.compile("^(?:add|schedule|put|create) (?:(?:a )?calendar event(?: called)? |an event(?: called)? |event(?: called)? )?(.+?) (today|tomorrow|(?:next )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|\\d{4}-\\d{2}-\\d{2})(?: at (.+?))?(?: for (\\d{1,3}) minutes?)?(?: (?:to|on|in) (?:my |the )?calendar)?$",Pattern.CASE_INSENSITIVE);
+    private static final String PREFIX="^(?:please )?(?:add(?: to (?:my |the )?calendar)?|schedule|put|create) "+
+            "(?:(?:a )?calendar event(?: called)? |an event(?: called)? |event(?: called)? )?";
+    private static final Pattern COMMAND=Pattern.compile(PREFIX+"(.+?)(?: on| for)? ("+CalendarDates.DATE+
+            ")(?: at (.+?))?(?: for (\\d{1,3}) minutes?)?(?: (?:to|on|in) (?:my |the )?calendar)?$",Pattern.CASE_INSENSITIVE);
+    private static final Pattern TITLE=Pattern.compile(PREFIX+"(.+?)(?: (?:to|on|in) (?:my |the )?calendar)?$",Pattern.CASE_INSENSITIVE);
+    private static final Pattern EXPLICIT=Pattern.compile("^(?:please )?(?:schedule\\b|(?:add|create) (?:(?:a |an )?(?:calendar )?event\\b|to (?:my |the )?calendar\\b))|^(?:please )?(?:add|put|create) .+ (?:to|on|in) (?:my |the )?calendar$",Pattern.CASE_INSENSITIVE);
+
+    static boolean explicitIntent(String text) { return EXPLICIT.matcher(text).find(); }
+
+    private static Matcher command(String text) {
+        return COMMAND.matcher(text.replaceFirst("(?i)(?<! at) all day(?=\\s*(?:(?:to|on|in) (?:my |the )?calendar)?$)"," at all day"));
+    }
+
+    static boolean datedIntent(String text) { return command(text).matches(); }
+
+    static String datePart(String text) {
+        Matcher match=command(text);
+        return match.matches() ? match.group(2).toLowerCase(Locale.ROOT) : "";
+    }
+
+    static String timePart(String text) {
+        Matcher match=command(text);
+        return match.matches() && match.group(3)!=null ? match.group(3) : "";
+    }
+
+    static String replaceDate(String text,LocalDate date) {
+        Matcher match=command(text);
+        if (!match.matches()) throw invalidTime();
+        return "add "+match.group(1)+" "+date+
+                (match.group(3)==null?"":" at "+match.group(3))+(match.group(4)==null?"":" for "+match.group(4)+" minutes");
+    }
+
+    static String replaceTime(String text,String time) {
+        Matcher match=command(text);
+        if (!match.matches()) throw invalidTime();
+        return "add "+match.group(1)+" "+match.group(2)+" at "+time+
+                (match.group(4)==null?"":" for "+match.group(4)+" minutes");
+    }
+
+    static String titleWithoutDate(String text) {
+        Matcher title=TITLE.matcher(text);
+        return title.matches() ? title.group(1).trim() : "";
+    }
+
     private static final DateTimeFormatter SPOKEN=DateTimeFormatter.ofPattern("EEEE d MMMM 'at' h:mm a",Locale.UK);
 
     static JSONObject parse(String text, LocalDateTime now) throws Exception {
-        Matcher match=COMMAND.matcher(text);
-        if (!match.matches()) throw new IllegalArgumentException("Say add calendar event, a title, then a day and time. For example, add calendar event cinema tomorrow at seven p.m.");
-        String day=match.group(2).toLowerCase(Locale.ROOT);
-        LocalDate date=now.toLocalDate();
-        if (day.equals("tomorrow")) date=date.plusDays(1);
-        else if (day.contains("-")) date=LocalDate.parse(day);
-        else if (!day.equals("today")) {
-            DayOfWeek weekday=DayOfWeek.valueOf(day.replaceFirst("^next ","").toUpperCase(Locale.ROOT));
-            do { date=date.plusDays(1); } while (date.getDayOfWeek()!=weekday);
-        }
+        Matcher match=command(text);
+        if (!match.matches()) throw new IllegalArgumentException("When should the event take place?");
+        LocalDate date=CalendarDates.parse(match.group(2),now.toLocalDate());
         String title=match.group(1).trim();
+        if (title.length()>160) throw new IllegalArgumentException("Please keep the event title under 160 characters.");
         boolean allDay=match.group(3)==null || match.group(3).equalsIgnoreCase("all day");
         LocalDateTime start=date.atStartOfDay();
         if (!allDay) start=date.atTime(time(match.group(3)));
@@ -45,21 +82,45 @@ final class CalendarWrite {
         String value=input.toLowerCase(Locale.ROOT).replace(".","").trim().replaceAll("([ap])\\s+m$","$1m");
         if (value.equals("noon")) return LocalTime.NOON;
         if (value.equals("midnight")) return LocalTime.MIDNIGHT;
-        String[] words="zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split(" ");
-        for (int i=0;i<words.length;i++) value=value.replaceAll("\\b"+words[i]+"\\b",Integer.toString(i));
-        Matcher at=Pattern.compile("^(\\d{1,2})(?:(?::|\\s)(\\d{1,2})| (thirty|forty five))?\\s*(am|pm)?$").matcher(value);
-        if (!at.matches()) throw new IllegalArgumentException("Try a time like 19:30 or seven thirty p.m.");
-        int hour=Integer.parseInt(at.group(1));
-        int minute=at.group(2)!=null ? Integer.parseInt(at.group(2)) : "thirty".equals(at.group(3)) ? 30 :
-                "forty five".equals(at.group(3)) ? 45 : 0;
-        String period=at.group(4);
-        if (period!=null) {
-            if (hour<1 || hour>12) throw new IllegalArgumentException("Choose a valid a.m. or p.m. time.");
-            hour=hour%12+("pm".equals(period)?12:0);
-        } else if (hour>=1 && hour<=12 && !value.contains(":")) {
-            throw new IllegalArgumentException("Say a.m. or p.m., or use a 24-hour time such as 19:00.");
+        Matcher parts=Pattern.compile("^(.+?)(?:\\s*(am|pm))?$").matcher(value);
+        if (!parts.matches()) throw invalidTime();
+        String clock=parts.group(1).trim(), period=parts.group(2);
+        int hour, minute=0;
+        Matcher relative=Pattern.compile("^(half|(?:a )?quarter) (past|to) (.+)$").matcher(clock);
+        boolean relativeTime=relative.matches();
+        if (relativeTime) {
+            hour=clockNumber(relative.group(3));
+            minute=relative.group(1).equals("half") ? 30 : 15;
+        } else if (clock.contains(":")) {
+            String[] digits=clock.split(":",-1);
+            if (digits.length!=2 || !digits[0].matches("\\d{1,2}") || !digits[1].matches("\\d{2}")) throw invalidTime();
+            hour=Integer.parseInt(digits[0]);
+            minute=Integer.parseInt(digits[1]);
+        } else {
+            try { hour=clockNumber(clock); }
+            catch (IllegalArgumentException | ArithmeticException impossible) {
+                int space=clock.indexOf(' ');
+                if (space<0) throw invalidTime();
+                hour=clockNumber(clock.substring(0,space));
+                minute=clockNumber(clock.substring(space+1).replaceFirst("^(?:oh|zero) ",""));
+            }
         }
-        return LocalTime.of(hour,minute);
+        if (period!=null) {
+            if (hour<1 || hour>12) throw invalidTime();
+            hour=hour%12+("pm".equals(period)?12:0);
+        } else if (hour>=1 && hour<=12 && !clock.contains(":")) {
+            throw new IllegalArgumentException("Please say a.m. or p.m., or use a 24-hour time such as 19:00.");
+        }
+        LocalTime time=LocalTime.of(hour,minute);
+        return relativeTime && relative.group(2).equals("to") ? time.minusMinutes(2L*minute) : time;
+    }
+
+    private static int clockNumber(String text) {
+        return TimerDuration.number(text).intValueExact();
+    }
+
+    private static IllegalArgumentException invalidTime() {
+        return new IllegalArgumentException("Please give a time such as 19:30 or seven thirty p.m.");
     }
 
     static Map<Long,String> writable(Context app) {

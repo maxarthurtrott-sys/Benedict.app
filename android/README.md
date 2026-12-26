@@ -1,6 +1,6 @@
 # Benedict Voice for Android
 
-[Download the signed Android app](https://maxarthurtrott-sys.github.io/Benedict.app/home-benedict.html) · Version 1.4 · 46 MiB · Android 8 or later · ARM64 and ARMv7
+[Download the signed Android app](https://maxarthurtrott-sys.github.io/Benedict.app/home-benedict.html) · Version 1.5 · 46 MiB · Android 8 or later · ARM64 and ARMv7
 
 Benedict Voice can turn a spare Android phone into a bedside speaker and clock. The PC and the Raspberry Pi can both be off. The Home sync feature pairs it with the Benedict web app on your main phone.
 
@@ -48,7 +48,8 @@ Keep an older phone on a ventilated hard surface away from bedding. Use a sound 
 | “Is my ski resort open?” | Checks a saved official ski conditions page. Open the source to verify the report date and coverage. |
 | “Search the web for …” | Opens a web search or reads a source snippet when you configure a Brave Search key. |
 | “Send link to my phone” | Sends the last source link to the main app’s inbox when Home sync is paired. |
-| “What is on my calendar tomorrow?” | Reads visible events already synced to the Android calendar |
+| “What am I doing on the 29th?” | Asks which month, then reads events for that date |
+| “Add grandparents visiting tomorrow” | Asks the starting time or whether it is all day, then confirms before saving to the chosen calendar |
 | “Bus departures” | Checks the next city services at Pardubice, Hlavní nádraží by default |
 | “When is my next bus to school?” or “Bus home” | Finds routes between two saved stops, allowing for walking time |
 | “What about the next one?” | Reads the next result from the last bus lookup within two minutes |
@@ -59,7 +60,8 @@ Keep an older phone on a ventilated hard surface away from bedding. Use a sound 
 | “Turn off the study reminder” | Changes the routine immediately and shares the setting with the paired phone |
 | “Remind me to pack tomorrow” | Asks you to confirm an untimed task |
 | “Mark pack done” then “Confirm” | Completes the matching item and syncs the change for shared items |
-| “Set a timer for five minutes” | Starts a countdown while the app or listening service is running |
+| “Set a timer for half a minute” or “Start a timer for 2 hours and 15 minutes” | Starts a countdown using the duration you give. Say “Cancel the timer” to stop it. |
+| “Good morning, Benedict” or “Hey Benedict, goodbye” | Greets you by name or ends the follow-up conversation |
 | “Stop listening” | Turns off the microphone |
 
 In **Settings → Spoken routines**, choose separate morning times for weekdays and weekends. Turn on the optional afternoon reminder for schoolwork due within two days or the evening preview of tomorrow. Keep the app open or listening at the scheduled time. Routines are best effort and use the Xiaomi’s local date and time.
@@ -109,7 +111,7 @@ The English Vosk recognizer listens on the phone. The installed Android speech e
 
 The installer is signed under `app.benedict.voice`. Android requires the same signing key for updates. Never commit keystores or passwords.
 
-- SHA-256 of APK `a3a7c9e742a4b2a0fdc0f4f1215cc8b41e8140695372ea63326eceb07bcc3efd`
+- SHA-256 of APK `0f2cd5575287b650b80a8f393778f15bdedc4afe96195f1883c1b807f2942618`
 - SHA-256 of signing certificate `463f6dcbf628d3d04ed2663b360f36f7dc1e498b07376401fa3bc87616ad55e7`
 
 To build from source on Linux, use Java 21, Python 3, Android SDK Platform 35 and Build Tools 35.0.0. Set `ANDROID_HOME`, `BENEDICT_KEYSTORE` and `BENEDICT_KEYPASS` in the build environment. Use a private single-key PKCS12 keystore with matching key and store passwords. Run `python3 android/build.py` from the repository root. The script downloads and verifies the compiler, libraries and speech model and writes `android/build/Benedict-Voice.apk`. For an x86_64 emulator build set `BENEDICT_ABIS=x86_64`. A build using your own signing key requires a separate install.
