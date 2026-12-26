@@ -54,6 +54,16 @@ public final class VoiceChecks {
         assert Conversation.thanks("thank you, benedict");
         assert Conversation.close("Thanks, that's all.");
         assert !Conversation.close("thanks for the bus, when is the next one");
+        assert Conversation.interrupt("stop");
+        assert Conversation.interrupt("Wait!");
+        assert Conversation.interrupt("stop and wait");
+        assert Conversation.alarmSpeech("coffee");
+        assert Conversation.alarmSpeech("good morning");
+        assert !Conversation.alarmSpeech("");
+        assert !Conversation.alarmSpeech("[unk]");
+        assert !Conversation.alarmSpeech("[unk] ...");
+        assert !Conversation.interrupt("next stop");
+        assert !Conversation.interrupt("please wait at the stop");
         assert Conversation.interrupt("hey benedict stop alarm");
         assert !Conversation.interrupt("the alarm will stop");
         assert Conversation.recommendationType("what are your top book recommendations").equals("books");

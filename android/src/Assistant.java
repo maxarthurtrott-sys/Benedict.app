@@ -423,7 +423,7 @@ final class Assistant {
         if (pending==null || !pending.has("question") || expires.isBefore(Instant.now())) return null;
         if (pending.has("alarmPeriod") && q.replaceAll("[. ]","").matches("am|pm"))
             return answer(MorningAlarm.withPeriod(pending.getString("alarmPeriod"),q.replaceAll("[. ]","")));
-        if (pending.has("alarmTime") && q.matches("(?:at )?(?:[0-9].*|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|half|quarter|noon|midnight)\\b.*)"))
+        if (pending.has("alarmTime") && q.matches("(?:(?:today|tomorrow) )?(?:at )?(?:[0-9].*|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|half|quarter|noon|midnight)\\b.*)"))
             return answer(pending.getString("alarmTime")+q.replaceFirst("^at ",""));
         if (pending.has("schoolDate")) {
             String date=q.replaceFirst("^(?:on|for) ","");
@@ -512,6 +512,7 @@ final class Assistant {
                 draft=proposal;
                 return proposal.getString("question");
             }
+            if (proposal.has("alarm")) return MorningAlarm.confirm(app,homeSync,proposal);
             if (proposal.optBoolean("spokenReminder")) {
                 return reminders.add(proposal,Instant.now(),ZoneId.systemDefault())
                         ? "I'll remind you to "+proposal.getString("event")+" on "+proposal.getString("label")+"."
@@ -554,8 +555,15 @@ final class Assistant {
         }
         if (MorningAlarm.needsPeriod(q))
             return askFor("alarmPeriod",q,"Did you mean a.m. or p.m.?");
-        String wake=MorningAlarm.command(app,homeSync,q);
-        if (wake!=null) return wake;
+        JSONObject alarmProposal=new JSONObject();
+        String wake=MorningAlarm.command(app,q,alarmProposal);
+        if (wake!=null) {
+            if (alarmProposal.has("alarm")) {
+                expires=Instant.now().plusSeconds(45);
+                draft=alarmProposal;
+            }
+            return wake;
+        }
         String control=spokenSetting(q);
         if (control!=null) return control;
         if (q.startsWith("remind me to ") && q.contains(" at ")) {

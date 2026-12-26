@@ -8,7 +8,9 @@ import android.os.*;
 
 public final class AlarmTone extends Service {
     private static final int NOTICE=51;
+    private static final int BEEP_MILLIS=350;
     static volatile boolean ringing;
+    static volatile long muteMicUntil;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private ToneGenerator tone;
     private PowerManager.WakeLock awake;
@@ -17,8 +19,10 @@ public final class AlarmTone extends Service {
     private final Runnable beep=new Runnable() {
         @Override public void run() {
             if (ringing && tone!=null) {
-                tone.startTone(ToneGenerator.TONE_PROP_BEEP,350);
-                ui.postDelayed(this,1400);
+                // Skip the beep and a short echo tail while the voice service listens between beeps.
+                muteMicUntil=SystemClock.elapsedRealtime()+BEEP_MILLIS+180;
+                tone.startTone(ToneGenerator.TONE_PROP_BEEP,BEEP_MILLIS);
+                ui.postDelayed(this,1700);
             }
         }
     };
@@ -26,7 +30,10 @@ public final class AlarmTone extends Service {
     @Override public IBinder onBind(Intent intent) { return null; }
 
     @Override public int onStartCommand(Intent intent,int flags,int id) {
-        if (intent==null || MorningAlarm.DISMISS.equals(intent.getAction())) { finish(); return START_NOT_STICKY; }
+        if (intent==null || MorningAlarm.DISMISS.equals(intent.getAction())) {
+            finish(intent!=null && intent.getBooleanExtra("quiet",false));
+            return START_NOT_STICKY;
+        }
         if (ringing) return START_NOT_STICKY;
         boolean test=MorningAlarm.TEST.equals(intent.getAction());
         briefing=intent.getBooleanExtra("morning",false);
@@ -47,22 +54,24 @@ public final class AlarmTone extends Service {
             awake=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"Benedict:Alarm");
             awake.acquire(125_000);
             ringing=true;
-            signal(false);
+            signal(false,false);
             ui.post(beep);
-            ui.postDelayed(this::finish,test?5000:120000);
-        } catch (RuntimeException unavailable) { finish(); }
+            ui.postDelayed(()->finish(false),test?5000:120000);
+        } catch (RuntimeException unavailable) { finish(false); }
         return START_NOT_STICKY;
     }
 
-    private void signal(boolean readBriefing) {
-        sendBroadcast(new Intent(MorningAlarm.CHANGED).setPackage(getPackageName()).putExtra("briefing",readBriefing),
+    private void signal(boolean readBriefing,boolean quiet) {
+        sendBroadcast(new Intent(MorningAlarm.CHANGED).setPackage(getPackageName())
+                        .putExtra("briefing",readBriefing).putExtra("quiet",quiet),
                 getPackageName()+".INTERNAL_ALARM");
     }
 
-    private void finish() {
-        boolean readBriefing=ringing && briefing;
+    private void finish(boolean quiet) {
+        boolean wasRinging=ringing;
+        boolean readBriefing=wasRinging && briefing && !quiet;
         stopTone();
-        signal(readBriefing);
+        signal(readBriefing,wasRinging && quiet);
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
     }
