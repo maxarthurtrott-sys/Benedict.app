@@ -1,5 +1,8 @@
 package app.benedict.voice;
 
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 
 final class Conversation {
@@ -12,8 +15,18 @@ final class Conversation {
         return thanks(q) || q.matches("that.s all|all done|i.m good");
     }
 
+    static final List<String> INTERRUPT_CUES=Collections.unmodifiableList(Arrays.asList(
+            "stop","wait","stop and wait","hey benedict stop","hey benedict wait","hey benedict pause",
+            "hey benedict stop alarm","hey benedict stop the alarm","hi benedict stop","hi benedict wait",
+            "hi benedict pause","hi benedict stop alarm","hi benedict stop the alarm"));
+
     static boolean interrupt(String raw) {
-        return raw.trim().toLowerCase(Locale.ROOT).matches("(?:hey|hi) benedict (?:stop|wait|pause|stop (?:the )?alarm)");
+        String words=raw.trim().toLowerCase(Locale.ROOT).replaceAll("[,.?!]+"," ").trim().replaceAll("\\s+"," ");
+        return INTERRUPT_CUES.contains(words);
+    }
+
+    static boolean alarmSpeech(String raw) {
+        return raw.replace("[unk]","").codePoints().anyMatch(Character::isLetterOrDigit);
     }
 
     static String recommendationType(String q) {

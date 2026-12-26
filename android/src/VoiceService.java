@@ -51,7 +51,9 @@ public final class VoiceService extends Service {
 
     private final BroadcastReceiver alarmUpdates=new BroadcastReceiver() {
         @Override public void onReceive(Context app,Intent intent) {
-            if (intent.getBooleanExtra("briefing",false) &&
+            if (intent.getBooleanExtra("quiet",false)) {
+                if (listening) waitForFollowup("Alarm silenced.");
+            } else if (intent.getBooleanExtra("briefing",false) &&
                     assistant.prefs.getBoolean("morning",false) && (listening || actor!=null)) {
                 String today=LocalDate.now().toString();
                 if (!today.equals(assistant.prefs.getString("lastDay",""))) {
@@ -225,8 +227,7 @@ public final class VoiceService extends Service {
             model = new Model(path);
             recognizer = new Recognizer(model,16000f);
             try {
-                interrupter=new Recognizer(model,16000f,
-                        "[\"hey benedict stop\",\"hey benedict wait\",\"hey benedict pause\",\"hey benedict stop alarm\",\"[unk]\"]");
+                interrupter=new Recognizer(model,16000f,new JSONArray(Conversation.INTERRUPT_CUES).put("[unk]").toString());
             } catch (IOException | RuntimeException unavailable) {
                 // Normal speech remains available if this model has no dynamic grammar.
             }
@@ -247,6 +248,7 @@ public final class VoiceService extends Service {
             int tail=0;
             ArrayDeque<short[]> lead = new ArrayDeque<>();
             int mode=-1, audibleFrames=0;
+            boolean alarmDismissRequested=false;
             while (session==id) {
                 int count=mic.read(samples,0,samples.length);
                 if (count<=0) throw new IOException();
@@ -267,17 +269,30 @@ public final class VoiceService extends Service {
                         render();
                     });
                 }
-                boolean interrupting=speaking || AlarmTone.ringing;
-                int nextMode=interrupting && interrupter!=null ? 1 :
-                        paused || interrupting || SystemClock.elapsedRealtime()<resumeAfter ? 0 : 2;
+                long now=SystemClock.elapsedRealtime();
+                int nextMode=AlarmTone.ringing ? 3 : speaking && interrupter!=null ? 1 :
+                        paused || now<resumeAfter ? 0 : 2;
                 if (mode!=nextMode) {
                     recognizer.reset();
                     if (interrupter!=null) interrupter.reset();
                     lead.clear();
                     tail=audibleFrames=0;
+                    alarmDismissRequested=false;
                     mode=nextMode;
                 }
                 if (mode==0) continue;
+                if (mode==3) {
+                    if (alarmDismissRequested) continue;
+                    boolean beep=now-count/16L<AlarmTone.muteMicUntil;
+                    if (beep) Arrays.fill(samples,0,count,(short)0);
+                    boolean completed=recognizer.acceptWaveForm(samples,count);
+                    JSONObject words=new JSONObject(completed?recognizer.getResult():recognizer.getPartialResult());
+                    if (Conversation.alarmSpeech(words.optString(completed?"text":"partial"))) {
+                        alarmDismissRequested=true;
+                        ui.post(()->{ if (id==session && AlarmTone.ringing) MorningAlarm.silence(this); });
+                    }
+                    continue;
+                }
                 Recognizer current=mode==1?interrupter:recognizer;
                 for (int i=0; i<count; i++) if (Math.abs(samples[i])>105) {
                     tail=19;
@@ -319,17 +334,16 @@ public final class VoiceService extends Service {
     }
 
     private void interrupt(int id) {
-        if (id!=session) return;
-        if (AlarmTone.ringing) {
-            MorningAlarm.stop(this);
-        } else if (speaking) {
-            silence();
-            followUntil=SystemClock.elapsedRealtime()+FOLLOW_WINDOW;
-            askedToRepeat=false;
-            reply="I am listening, Max.";
-            render();
-            ui.postDelayed(this::render,FOLLOW_WINDOW+100);
-        }
+        if (id==session && speaking && !AlarmTone.ringing) waitForFollowup("I am listening, Max.");
+    }
+
+    private void waitForFollowup(String text) {
+        silence();
+        followUntil=SystemClock.elapsedRealtime()+FOLLOW_WINDOW;
+        askedToRepeat=false;
+        reply=text;
+        render();
+        ui.postDelayed(this::render,FOLLOW_WINDOW+100);
     }
 
     private void unheard(int id) {
@@ -351,7 +365,7 @@ public final class VoiceService extends Service {
     void ask(String raw) {
         String q=raw.trim().toLowerCase(Locale.ENGLISH).replaceAll("[?!.]+$","");
         if (q.matches("stop(?: (?:the |my )?alarm)?|dismiss(?: the)? alarm") && AlarmTone.ringing) {
-            MorningAlarm.stop(this);
+            MorningAlarm.silence(this);
             return;
         }
         if (q.matches("mute|stop listening|mute microphone")) {

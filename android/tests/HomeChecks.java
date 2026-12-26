@@ -78,6 +78,16 @@ public final class HomeChecks {
         assert MorningAlarm.needsPeriod("set an alarm for seven tomorrow");
         assert !MorningAlarm.needsPeriod("set my morning alarm to seven");
         assert MorningAlarm.withPeriod("set an alarm for seven tomorrow","am").equals("set an alarm for seven am tomorrow");
+        JSONObject oneTime=new JSONObject();
+        String prompt=MorningAlarm.plan("wake me tomorrow at eight a.m.",fridayNight,oneTime);
+        assert prompt.contains("Saturday 17 January at 8:00") && prompt.contains("confirm") : prompt;
+        assert oneTime.getString("alarm").equals("once");
+        assert oneTime.getLong("alarmAt")==saturdayNine.minusHours(1).toInstant().toEpochMilli();
+        JSONObject repeats=new JSONObject();
+        assert MorningAlarm.plan("set my weekend alarm to seven",fridayNight,repeats).contains("confirm");
+        assert repeats.getString("alarmKey").equals("weekendAt") && repeats.getString("alarmTime").equals("07:00");
+        assert MorningAlarm.needsPeriod("wake me tomorrow at eight");
+        assert MorningAlarm.withPeriod("wake me tomorrow at eight","am").equals("wake me tomorrow at eight am");
         ZonedDateTime sundayNight=saturdayNine.plusDays(1).withHour(21);
         long monday=LocalDate.of(2026,1,19).atTime(seven).atZone(prague).toInstant().toEpochMilli();
         assert MorningAlarm.next(sundayNight,true,seven,nine,0).at==monday;

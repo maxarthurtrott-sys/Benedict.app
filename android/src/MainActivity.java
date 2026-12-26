@@ -239,7 +239,7 @@ public final class MainActivity extends Activity {
         send.setEnabled(!service.busy);
         tip.setText(service.voiceChecked && !service.voiceReady ?
                 "No English voice is ready. Install one in Android text-to-speech settings." :
-                active?"Say “Hey Benedict, stop” to interrupt a reply.":"Say “Hey Benedict” after starting the microphone. Or type a question above.");
+                active?"Say “stop” or “wait” while Benedict is speaking.":"Say “Hey Benedict” after starting the microphone. Or type a question above.");
     }
 
     private void microphone() {
