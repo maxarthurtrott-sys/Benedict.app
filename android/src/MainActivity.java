@@ -390,7 +390,27 @@ public final class MainActivity extends Activity {
                 new AlertDialog.Builder(this).setTitle("Sources & licences").setMessage(text).setPositiveButton("Close",null).show();
             } catch (Exception e) { toast("See the source repository."); }
         });
+        section("App updates","Installed version "+AppUpdates.installed(this).versionName+". Android asks you to approve each APK update.");
+        button(body,"Check for app updates",8,true,this::checkAppUpdates);
         button(body,"Done",12,true,this::home);
+    }
+
+    private void checkAppUpdates() {
+        Toast.makeText(this,"Checking for an update…",Toast.LENGTH_SHORT).show();
+        work.execute(()->{
+            AppUpdates.Release found=null;
+            try { found=AppUpdates.latest(); } catch(Exception unavailable) {}
+            AppUpdates.Release release=found;
+            runOnUiThread(()->{
+                if (isDestroyed() || !settings) return;
+                if (release==null) toast("Could not check for updates. Check Wi-Fi and try again.");
+                else if (!AppUpdates.newer(this,release)) toast("Home Benedict is up to date.");
+                else new AlertDialog.Builder(this).setTitle("Home Benedict "+release.version)
+                        .setMessage("Open the download page and download the APK. Android will ask you to approve the update.")
+                        .setPositiveButton("Open download page",(dialog,which)->open(release.page()))
+                        .setNegativeButton("Later",null).show();
+            });
+        });
     }
 
     private void routineTime(String label,String key,String fallback) {
@@ -486,6 +506,25 @@ public final class MainActivity extends Activity {
                         sync.setText(result.optInt("protocol")>=2 ? "Connected. Control Home Benedict from your main phone."
                                 : "Connected for downloads. Update the Home sync script for phone controls.");
                     } catch(Exception failure) { sync.setText("Could not connect. Check the URL, deployment access and key."); }
+                });
+            });
+        });
+        button(body,"Check connection and voice",8,true,()->{
+            VoiceService voice=service;
+            if (voice==null) { toast("Benedict is starting."); return; }
+            sync.setText("Checking the Home bridge…");
+            work.execute(()->{
+                String connection;
+                try {
+                    if (!voice.assistant.homeSync.refresh(true)) connection="Home sync is not paired.";
+                    else if (prefs.getInt("homeProtocol",1)<2) connection="Bridge connected. Update the Apps Script for main-phone controls.";
+                    else connection="Bridge connected. Check the last-seen time on your main phone.";
+                } catch(Exception unavailable) { connection="Bridge unreachable. Check Wi-Fi, the deployment URL and Home key."; }
+                String result=connection;
+                runOnUiThread(()->{
+                    if (isDestroyed() || !sync.isAttachedToWindow()) return;
+                    String micState=voice.listening ? (voice.ready?"Listening on "+voice.activeMic+".":"Microphone is starting.") : "Microphone idle.";
+                    sync.setText(result+" "+micState+" "+(voice.voiceReady?"English speaking voice ready.":"English speaking voice unavailable."));
                 });
             });
         });

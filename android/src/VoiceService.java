@@ -28,6 +28,7 @@ public final class VoiceService extends Service {
     private final ExecutorService commands = Executors.newSingleThreadExecutor();
     private final ExecutorService updating = Executors.newSingleThreadExecutor();
     private Future<?> background;
+    private long nextUpdateCheck;
     private final ExecutorService recording = Executors.newSingleThreadExecutor();
     private TextToSpeech speaker;
     private PowerManager.WakeLock cpu;
@@ -378,11 +379,20 @@ public final class VoiceService extends Service {
             LocalDateTime now=LocalDateTime.now();
             String today=now.toLocalDate().toString();
             assistant.homeSync.deviceStatus(listening && ready,voiceReady,voiceCatalog);
-            if ((actor!=null || listening) && (p.contains("homeBridge") || p.contains("teamsRefresh")) &&
-                    (background==null || background.isDone())) background=updating.submit(()->{
-                assistant.refresh();
-                ui.post(()->{ if (!destroyed) render(); });
-            });
+            if ((actor!=null || listening) && (background==null || background.isDone())) {
+                long time=SystemClock.elapsedRealtime();
+                boolean checkUpdates=time>=nextUpdateCheck;
+                if (checkUpdates) nextUpdateCheck=time+4*60*60*1000L;
+                boolean sync=p.contains("homeBridge") || p.contains("teamsRefresh");
+                if (sync || checkUpdates) background=updating.submit(()->{
+                    if (sync) assistant.refresh();
+                    if (checkUpdates) {
+                        try { AppUpdates.notifyIfNew(VoiceService.this,AppUpdates.latest()); }
+                        catch (Exception offline) { ui.post(()->{ nextUpdateCheck=SystemClock.elapsedRealtime()+30*60*1000L; }); }
+                    }
+                    ui.post(()->{ if (!destroyed) render(); });
+                });
+            }
             if (!speaking && !busy) {
                 if (alarm>0 && SystemClock.elapsedRealtime()>=alarm) {
                     alarm=0; announce("Time's up.");

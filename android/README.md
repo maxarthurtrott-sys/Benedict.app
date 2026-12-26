@@ -1,6 +1,6 @@
 # Benedict Voice for Android
 
-[Download the signed Android app](https://github.com/maxarthurtrott-sys/Benedict.app/raw/352f95b7bfe00559d7581693c99ee1bf495cc7ae/Benedict-Voice.apk) · Version 1.3 · 46 MiB · Android 8 or later · ARM64 and ARMv7
+[Download the signed Android app](https://maxarthurtrott-sys.github.io/Benedict.app/home-benedict.html) · Version 1.4 · 46 MiB · Android 8 or later · ARM64 and ARMv7
 
 Benedict Voice can turn a spare Android phone into a bedside speaker and clock. The PC and the Raspberry Pi can both be off. The Home sync feature pairs it with the Benedict web app on your main phone.
 
@@ -10,6 +10,12 @@ Benedict Voice can turn a spare Android phone into a bedside speaker and clock. 
 2. Open **Benedict Voice**. Tap **Start listening**, grant microphone access and, if requested, notification access. Confirm the listening prompt. The offline voice model unpacks once on the phone.
 3. Say **“Hey Benedict, what time is it?”** You can also say just “Hey Benedict”, wait for the reply, then ask a question. Wait for the answer to finish. You have ten seconds for a follow-up, or thirty seconds during a flashcard session.
 4. If the screen shows an answer without speaking, go to **Settings → Android speech settings** and install the English voice data in your preferred text-to-speech engine. Check the media volume and try again. Open **Settings → Choose English voice** to preview an installed voice. The default chooses an offline voice. You can also change the speech speed or explicitly choose a network voice from your Android speech provider.
+
+If you see **Action not allowed** when opening the downloaded file on your own phone, look for **Install unknown apps** in Android Settings. Choose the app you used to open the APK, such as Chrome or File Manager, and enable its install permission if available. Reopen **Benedict-Voice.apk** from Downloads. If a parent, administrator or device policy controls this permission, ask them to approve the install. Existing versions can be updated with the signed installer without removing the app first.
+
+## Check for updates
+
+Go to **Settings → App updates → Check for app updates**. While Home Benedict is running, it checks periodically and can show an update notification. Both paths link to the signed APK on GitHub. Open the download on the Xiaomi and approve the Android update. Start listening again after installation.
 
 ## Connect a speaker
 
@@ -26,7 +32,7 @@ Tap **Done → Start listening**. Check the active input under the clock. When y
 
 **Settings → Keep screen on while charging** starts enabled. Leave Benedict open on the charger. Android's ordinary screen timeout returns when you unplug or switch apps. Use **Dim the bedside screen** at night. This changes brightness only in Benedict.
 
-After you start listening, a foreground service and an ongoing notification let Benedict keep listening when you lock the screen, subject to your phone’s battery restrictions. **Stop listening**, or **Stop** in the notification, releases the mic. After a reboot, Benedict can show a notification to reopen the app if listening was active and Android delivers its boot notification. Open Benedict and tap **Start listening** to resume. If MIUI closes Benedict, check the per-app Battery saver setting for Benedict Voice. The name varies by MIUI version. The phone must be powered on.
+After you start listening, a foreground service and an ongoing notification let Benedict keep listening when you lock the screen, subject to your phone’s battery restrictions. **Stop listening**, or **Stop** in the notification, releases the mic. After a reboot, Benedict can show a notification to reopen the app if listening was active and Android delivers its boot notification. Open Benedict and tap **Start listening** to resume. If MIUI closes Benedict while the screen is locked, look for **Battery saver → No restrictions** in the Xiaomi settings for Benedict Voice. Menu names vary by MIUI version. The phone must be powered on.
 
 Keep an older phone on a ventilated hard surface away from bedding. Use a sound battery and compatible charger. Stop using it if the battery swells, the case separates or it gets unusually hot. An always-on screen uses more energy and can cause display wear.
 
@@ -75,6 +81,10 @@ To add material, edit a school item and paste notes or select a PDF with selecta
 
 Existing shared items, voice changes waiting for the main phone, settings and a recent device check-in are stored in the same private Drive file. The voice list lists available Android voices. Android permissions, Bluetooth pairing, and optional account or API credentials are managed on the Xiaomi. If you disconnect, the private Drive snapshot remains in your Google account until you delete it. To revoke access to the snapshot, disable the Apps Script deployment or remove its `HOME_KEY` property and generate a new key. The old manual import is still available for copying items without a bridge.
 
+### Test the two phones
+
+On the Xiaomi, use **Settings → Benedict phone sync → Check connection and voice** to check the bridge, microphone state and speaking voice. Tap **Start listening**, lock the Xiaomi’s screen, and say “Hey Benedict, what time is it?” Check that it answers aloud. On your main phone, open **Control Home Benedict** to check for a recent **Listening** status, then add a test task and ask the Xiaomi for your tasks to confirm they sync. Try asking the Xiaomi to add another task and confirm it appears on the main phone.
+
 ## Calendar
 
 Sign in to the same calendar account on both phones and enable Calendar sync in Android. In Benedict Voice choose **Settings → Choose calendar for new events**, grant Calendar access and select a writable calendar. The app writes to Android’s calendar after you confirm the event details. Your account sync sends it to your other phone. No Google API key or service account is needed for this Android flow. The web app’s existing calendar connection is configured separately if you want to view those events inside the web app.
@@ -99,7 +109,7 @@ The English Vosk recognizer listens on the phone. The installed Android speech e
 
 The installer is signed under `app.benedict.voice`. Android requires the same signing key for updates. Never commit keystores or passwords.
 
-- SHA-256 of APK `5d2d4185e6f533d518d36307555e8a0b6399bb864fd3b9bc606a40b42670e418`
+- SHA-256 of APK `a3a7c9e742a4b2a0fdc0f4f1215cc8b41e8140695372ea63326eceb07bcc3efd`
 - SHA-256 of signing certificate `463f6dcbf628d3d04ed2663b360f36f7dc1e498b07376401fa3bc87616ad55e7`
 
 To build from source on Linux, use Java 21, Python 3, Android SDK Platform 35 and Build Tools 35.0.0. Set `ANDROID_HOME`, `BENEDICT_KEYSTORE` and `BENEDICT_KEYPASS` in the build environment. Use a private single-key PKCS12 keystore with matching key and store passwords. Run `python3 android/build.py` from the repository root. The script downloads and verifies the compiler, libraries and speech model and writes `android/build/Benedict-Voice.apk`. For an x86_64 emulator build set `BENEDICT_ABIS=x86_64`. A build using your own signing key requires a separate install.

@@ -45,6 +45,12 @@ public final class HomeChecks {
         assert HomeSync.applyChanges(old,changes,"school").length()==0;
         assert CalendarWrite.time("eight a.m.").equals(LocalTime.of(8,0));
         assert CalendarWrite.time("ten thirty a.m.").equals(LocalTime.of(10,30));
+        AppUpdates.Release release=AppUpdates.parse(new JSONObject().put("version","1.4").put("code",5));
+        assert release.code==5 && release.page().endsWith("/Benedict.app/home-benedict.html");
+        boolean invalidRelease=false;
+        try { AppUpdates.parse(new JSONObject().put("version","https://example.com").put("code",6)); }
+        catch (IllegalArgumentException invalid) { invalidRelease=true; }
+        assert invalidRelease;
         System.out.println("Calendar parsing and confirmation data, briefing scheduling, flashcards and sync checks passed.");
         if (args.length>0 && args[0].equals("--online")) {
             JSONObject places=Network.json("https://geocoding-api.open-meteo.com/v1/search?count=1&name=Pardubice");
