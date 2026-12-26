@@ -160,11 +160,18 @@ final class Network {
     }
 
     static List<String> journeys(JSONObject data, Instant earliest, int walk) throws Exception {
+        return journeys(data,earliest,walk,"",false,"");
+    }
+
+    static List<String> journeys(JSONObject data,Instant earliest,int walk,String target,boolean arrival,String line) throws Exception {
         List<String> result = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         JSONArray routes = data.getJSONArray("itineraries");
-        for (int i=0; i<routes.length() && result.size()<4; i++) {
-            JSONObject route = routes.getJSONObject(i);
+        List<JSONObject> ordered=new ArrayList<>();
+        for (int i=0;i<routes.length();i++) ordered.add(routes.getJSONObject(i));
+        if (arrival) ordered.sort(Comparator.comparing(r->Instant.parse(r.optString("endTime"))));
+        for (JSONObject route : ordered) {
+            if (result.size()==4) break;
             Instant start = Instant.parse(route.getString("startTime"));
             if (start.isBefore(earliest)) continue;
             JSONArray legs = route.getJSONArray("legs");
@@ -182,9 +189,14 @@ final class Network {
                         shortName(leg.getJSONObject("from").getString("name")) +
                         (leg.optBoolean("realTime") ? ", estimated " : ", scheduled ") + stamp(leg.getString("startTime")) + ".");
             }
-            if (buses.isEmpty() || !seen.add(key)) continue;
-            result.add(String.join(" ",buses) + " Leave at " + stamp(start.minusSeconds(walk*60L).toString())
-                    + ". Arrive at " + stamp(route.getString("endTime")) + ".");
+            if (buses.isEmpty() || !line.isEmpty() && !buses.get(0).startsWith("Line "+line+" from ") || !seen.add(key)) continue;
+            String leave=walk>0 ? " Leave at "+stamp(start.minusSeconds(walk*60L).toString())+"." : "";
+            String eta=stamp(route.getString("endTime"));
+            if (arrival && !target.isEmpty()) {
+                result.add("You could be at "+shortName(target)+" at "+eta+". "+String.join(" ",buses)+leave);
+            } else {
+                result.add(String.join(" ",buses)+leave+" Arrive "+(target.isEmpty()?"":"at "+shortName(target)+" ")+"at "+eta+".");
+            }
         }
         return result;
     }
@@ -193,6 +205,13 @@ final class Network {
         Instant earliest = Instant.now().plusSeconds(walk*60L);
         return journeys(new JSONObject(transit("plan","fromPlace",from,"toPlace",to,
                 "time",timestamp(earliest),"transitModes","BUS","numItineraries","4")),earliest,walk);
+    }
+
+    static List<String> route(String from,String to,int walk,String target,boolean arrival,String line) throws Exception {
+        Instant earliest=Instant.now().plusSeconds(walk*60L);
+        return journeys(new JSONObject(transit("plan","fromPlace",from,"toPlace",to,
+                "time",timestamp(earliest),"transitModes","BUS","numItineraries",line.isEmpty()?"4":"12")),
+                earliest,walk,target,arrival,line);
     }
 
     static boolean privateIP(String host) {

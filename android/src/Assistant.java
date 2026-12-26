@@ -28,6 +28,8 @@ final class Assistant {
     private List<String> routes = Collections.emptyList();
     private Instant lookup = Instant.EPOCH;
     private int index;
+    private String recommendationType="";
+    private int recommendationIndex;
     private volatile JSONObject draft;
     private volatile Instant expires;
 
@@ -163,6 +165,53 @@ final class Assistant {
     synchronized void clearFollowups() {
         draft = null;
         routes = Collections.emptyList();
+        recommendationType="";
+    }
+
+    private static final class Stop {
+        final String id, name;
+        Stop(String id,String name) { this.id=id; this.name=name; }
+    }
+
+    private Stop findStop(String place) throws Exception {
+        switch (place) {
+            case "home": return new Stop(prefs.getString("home",""),prefs.getString("homeName","Home"));
+            case "school": return new Stop(prefs.getString("schoolStop",""),prefs.getString("schoolStopName","School"));
+            case "town":
+                String town=prefs.getString("town","");
+                if (!town.isEmpty()) return new Stop(town,prefs.getString("townName",TransitQuestion.TOWN));
+                place=TransitQuestion.TOWN;
+                break;
+            case "departures":
+                String board=prefs.getString("board","");
+                String name=prefs.getString("boardName",Network.STATION);
+                if (!board.isEmpty()) return new Stop(board,name);
+                place=name;
+                break;
+        }
+        Map<String,String> matches=Network.search(place);
+        String name=TransitQuestion.matchStop(place,matches);
+        return name.isEmpty()?new Stop("",place):new Stop(matches.get(name),name);
+    }
+
+    private String journey(TransitQuestion query) throws Exception {
+        String from=query.origin;
+        if (from.isEmpty()) from=query.destination.equals("home")?"school":
+                query.destination.equals("school") || !prefs.getString("home","").isEmpty()?"home":"departures";
+        Stop start=findStop(from), end=findStop(query.destination);
+        if (start.id.isEmpty()) return start.name.equals("Home") || start.name.equals("School")
+                ? "I need your "+from+" stop first. Choose it under Pardubice in Settings."
+                : "I could not match the starting stop, "+Network.shortName(start.name)+". Which Pardubice stop are you leaving from?";
+        if (end.id.isEmpty()) return query.destination.matches("home|school")
+                ? "Please choose your "+query.destination+" stop in Settings."
+                : "I could not match "+Network.shortName(end.name)+" to a Pardubice stop. What is the stop called?";
+        if (start.id.equals(end.id)) return "Your starting stop is already "+Network.shortName(end.name)+".";
+        int walk=query.origin.isEmpty()?prefs.getInt("walk",5):0;
+        routes=Network.route(start.id,end.id,walk,end.name,query.arrival,query.line);
+        index=0;
+        lookup=Instant.now();
+        return routes.isEmpty() ? "I could not find a matching bus from "+Network.shortName(start.name)+" to "+
+                Network.shortName(end.name)+" in the routes returned." : routes.get(0);
     }
 
     private String bus(String q) throws Exception {
@@ -370,8 +419,12 @@ final class Assistant {
         }
     }
 
-    private String calendarFollowup(JSONObject pending,String spoken,String q) throws Exception {
+    private String followup(JSONObject pending,String spoken,String q) throws Exception {
         if (pending==null || !pending.has("question") || expires.isBefore(Instant.now())) return null;
+        if (pending.has("alarmPeriod") && q.replaceAll("[. ]","").matches("am|pm"))
+            return answer(MorningAlarm.withPeriod(pending.getString("alarmPeriod"),q.replaceAll("[. ]","")));
+        if (pending.has("alarmTime") && q.matches("(?:at )?(?:[0-9].*|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|half|quarter|noon|midnight)\\b.*)"))
+            return answer(pending.getString("alarmTime")+q.replaceFirst("^at ",""));
         if (pending.has("schoolDate")) {
             String date=q.replaceFirst("^(?:on|for) ","");
             if (date.matches(CalendarDates.DATE))
@@ -423,6 +476,10 @@ final class Assistant {
         String spoken=phrase.trim().replaceFirst("(?i)^please[, ]+","").replaceFirst("[?!]+$","");
         String q=spoken.toLowerCase(Locale.ENGLISH).replaceAll("[.?!]+$","");
         if (farewell(q)) { draft=null; return "Goodbye, Max."; }
+        if (Conversation.close(q)) {
+            draft=null;
+            return Conversation.thanks(q) ? "You are welcome, Max." : "Of course, Max.";
+        }
         if (q.isEmpty() || q.matches("hello|hi|hey|good (?:morning|afternoon|evening)"))
             return greeting(LocalTime.now())+" How may I help you?";
         if (q.matches("(?:send|share)(?: the| that| this| last)? link(?: to (?:my )?phone)?")) {
@@ -487,9 +544,18 @@ final class Assistant {
         }
         JSONObject pending=draft;
         draft = null;
-        String followup=calendarFollowup(pending,spoken,q);
-        if (followup!=null) return followup;
+        String follow=followup(pending,spoken,q);
+        if (follow!=null) return follow;
         if (CalendarWrite.explicitIntent(q)) return calendarProposal(spoken);
+        if (q.matches("^(?:set|add|start) (?:(?:an?|the|my) )?(?:(?:wake|morning|weekday|weekend) )?alarm$")) {
+            String prefix=q.contains("weekend")?"set weekend alarm for ":q.contains("weekday")?"set weekday alarm for ":
+                    q.contains("morning")?"set morning alarm for ":"set an alarm for ";
+            return askFor("alarmTime",prefix,"What time would you like the alarm, Max?");
+        }
+        if (MorningAlarm.needsPeriod(q))
+            return askFor("alarmPeriod",q,"Did you mean a.m. or p.m.?");
+        String wake=MorningAlarm.command(app,homeSync,q);
+        if (wake!=null) return wake;
         String control=spokenSetting(q);
         if (control!=null) return control;
         if (q.startsWith("remind me to ") && q.contains(" at ")) {
@@ -558,6 +624,16 @@ final class Assistant {
             return briefing(q.contains("evening")?"evening":"");
         Matcher search=Pattern.compile("^(?:search(?: the web)?(?: for)?|look up|find online) (.+)$").matcher(q);
         if (search.matches()) return result(online.search(search.group(1)));
+        String category=Conversation.recommendationType(q);
+        if (!category.isEmpty()) {
+            recommendationType=category;
+            recommendationIndex=0;
+            return Conversation.recommendation(category,0);
+        }
+        if (!recommendationType.isEmpty() && q.matches("another (?:one|book|film|movie)|one more|anything else|any others")) {
+            return Conversation.recommendation(recommendationType,++recommendationIndex);
+        }
+        recommendationType="";
         if (q.matches(".*\\b(weather|forecast)\\b.*")) return result(online.weather(q.contains("tomorrow")));
         if (q.matches(".*\\b(headlines|top stories|news)\\b.*")) return result(OnlineBrief.headlines());
         if (q.matches(".*\\b(?:(?:my|the) ski resort|ski area report|lift status|snow report)\\b.*"))
@@ -566,6 +642,8 @@ final class Assistant {
             return result(online.search(q+" official lift conditions"));
         Matcher distance=Pattern.compile("^(?:how far (?:is it |is |away is )?to |(?:driving )?distance to |how far (?:away )?is )(.+?)(?: away)?$").matcher(q);
         if (distance.matches()) return result(online.distance(distance.group(1)));
+        TransitQuestion trip=TransitQuestion.parse(q);
+        if (trip!=null) return journey(trip);
         if (q.matches(".*\\b(bus|buses|departures?|trolleybus|next one|another one|ride home|get home)\\b.*"))
             return bus(q);
         if (q.matches(".*\\b(what time|current time|the time|time is it)\\b.*") || q.equals("time"))
@@ -597,9 +675,13 @@ final class Assistant {
             draft=pending;
             return pending.getString("question");
         }
+        if (q.matches("^(?:play|put on) (?:a song|some music|music|the radio).*"))
+            return "I heard you, Max. Home Benedict cannot play music or radio.";
+        if (q.matches("^(?:call|phone|text|message|send (?:a )?(?:text|message)) .+"))
+            return "I heard you, Max. Home Benedict cannot make calls or send messages.";
         String host = prefs.getString("pi","");
         if (!host.isEmpty() && !q.matches(".*\\b(my|our|password|passcode|secret)\\b.*"))
             return Network.chat(host,prefs.getString("model",""),phrase);
-        return "I did not understand that request. Could you rephrase it, please?";
+        return "I heard you, Max. I do not have a way to help with that request yet.";
     }
 }

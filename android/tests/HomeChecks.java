@@ -64,6 +64,23 @@ public final class HomeChecks {
                 .getString("start").equals("2026-01-29T12:00");
         assert CalendarWrite.parse("add to my calendar Catch up with Luisa on February 3 at quarter to seven p.m.",friday)
                 .getString("start").equals("2026-02-03T18:45");
+        ZoneId prague=ZoneId.of("Europe/Prague");
+        ZonedDateTime fridayNight=friday.atZone(prague);
+        LocalTime seven=LocalTime.of(7,0),nine=LocalTime.of(9,0);
+        ZonedDateTime saturdayNine=friday.plusDays(1).toLocalDate().atTime(nine).atZone(prague);
+        assert MorningAlarm.next(fridayNight,true,seven,nine,0).at==saturdayNine.toInstant().toEpochMilli();
+        assert MorningAlarm.next(fridayNight,true,seven,nine,0).morning;
+        long earlier=fridayNight.plusHours(1).toInstant().toEpochMilli();
+        assert MorningAlarm.next(fridayNight,true,seven,nine,earlier).at==earlier;
+        assert !MorningAlarm.next(fridayNight,true,seven,nine,earlier).morning;
+        assert MorningAlarm.next(fridayNight,false,seven,nine,earlier-7_200_000).at==0;
+        assert MorningAlarm.once(fridayNight,seven,"").getDayOfWeek()==DayOfWeek.SATURDAY;
+        assert MorningAlarm.needsPeriod("set an alarm for seven tomorrow");
+        assert !MorningAlarm.needsPeriod("set my morning alarm to seven");
+        assert MorningAlarm.withPeriod("set an alarm for seven tomorrow","am").equals("set an alarm for seven am tomorrow");
+        ZonedDateTime sundayNight=saturdayNine.plusDays(1).withHour(21);
+        long monday=LocalDate.of(2026,1,19).atTime(seven).atZone(prague).toInstant().toEpochMilli();
+        assert MorningAlarm.next(sundayNight,true,seven,nine,0).at==monday;
         AppUpdates.Release release=AppUpdates.parse(new JSONObject().put("version","1.4").put("code",5));
         assert release.code==5 && release.page().endsWith("/Benedict.app/home-benedict.html");
         boolean invalidRelease=false;

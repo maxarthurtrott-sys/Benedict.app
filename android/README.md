@@ -1,6 +1,6 @@
 # Benedict Voice for Android
 
-[Download the signed Android app](https://maxarthurtrott-sys.github.io/Benedict.app/home-benedict.html) · Version 1.5 · 46 MiB · Android 8 or later · ARM64 and ARMv7
+[Download the signed Android app](https://maxarthurtrott-sys.github.io/Benedict.app/home-benedict.html) · Version 1.6 · 46 MiB · Android 8 or later · ARM64 and ARMv7
 
 Benedict Voice can turn a spare Android phone into a bedside speaker and clock. The PC and the Raspberry Pi can both be off. The Home sync feature pairs it with the Benedict web app on your main phone.
 
@@ -8,7 +8,7 @@ Benedict Voice can turn a spare Android phone into a bedside speaker and clock. 
 
 1. Open the download link in Chrome on the Redmi. Open **Downloads → Benedict-Voice.apk**. This installer is distributed outside Google Play. If Android asks, allow Chrome to install this app, then turn **Allow from this source** back off after installation. Keep Play Protect on.
 2. Open **Benedict Voice**. Tap **Start listening**, grant microphone access and, if requested, notification access. Confirm the listening prompt. The offline voice model unpacks once on the phone.
-3. Say **“Hey Benedict, what time is it?”** You can also say just “Hey Benedict”, wait for the reply, then ask a question. Wait for the answer to finish. You have ten seconds for a follow-up, or thirty seconds during a flashcard session.
+3. Say **“Hey Benedict, what time is it?”** You can also say just “Hey Benedict”, wait for the reply, then ask a question. Say “Hey Benedict, stop” or “Hey Benedict, wait” to interrupt a spoken reply. After a reply or interruption, you have thirty seconds to ask a follow-up, or forty-five seconds during a flashcard session.
 4. If the screen shows an answer without speaking, go to **Settings → Android speech settings** and install the English voice data in your preferred text-to-speech engine. Check the media volume and try again. Open **Settings → Choose English voice** to preview an installed voice. The default chooses an offline voice. You can also change the speech speed or explicitly choose a network voice from your Android speech provider.
 
 If you see **Action not allowed** when opening the downloaded file on your own phone, look for **Install unknown apps** in Android Settings. Choose the app you used to open the APK, such as Chrome or File Manager, and enable its install permission if available. Reopen **Benedict-Voice.apk** from Downloads. If a parent, administrator or device policy controls this permission, ask them to approve the install. Existing versions can be updated with the signed installer without removing the app first.
@@ -51,6 +51,11 @@ Keep an older phone on a ventilated hard surface away from bedding. Use a sound 
 | “What am I doing on the 29th?” | Asks which month, then reads events for that date |
 | “Add grandparents visiting tomorrow” | Asks the starting time or whether it is all day, then confirms before saving to the chosen calendar |
 | “Bus departures” | Checks the next city services at Pardubice, Hlavní nádraží by default |
+| “What time can I be in town?” | Gives an arrival time at Palackého, including the line and departure time |
+| “What time is the next bus to town?” | Looks up trips to Palackého from your Home stop, or your Departures stop if Home is unset |
+| “What are your top book recommendations?” or “What is a good family movie for Christmas?” | Reads a few picks from a built-in list. Say “another one” for another pick. |
+| “Set an alarm for seven a.m. tomorrow” | Schedules a one-time wake alarm, subject to Android’s alarm and notification permissions |
+| “Turn on my morning alarm” | Rings at your weekday or weekend morning briefing time |
 | “When is my next bus to school?” or “Bus home” | Finds routes between two saved stops, allowing for walking time |
 | “What about the next one?” | Reads the next result from the last bus lookup within two minutes |
 | “Add a maths test Friday” then “Confirm” | Saves the test and syncs it to the paired main phone |
@@ -65,6 +70,12 @@ Keep an older phone on a ventilated hard surface away from bedding. Use a sound 
 | “Stop listening” | Turns off the microphone |
 
 In **Settings → Spoken routines**, choose separate morning times for weekdays and weekends. Turn on the optional afternoon reminder for schoolwork due within two days or the evening preview of tomorrow. Keep the app open or listening at the scheduled time. Routines are best effort and use the Xiaomi’s local date and time.
+
+## Use the wake alarm
+
+In **Settings → Morning alarm**, allow exact alarms and notifications if Android asks. Enable the recurring alarm or ask for a one-time alarm. Check **Show next alarm** after scheduling. Use **Test alarm sound** with your Bluetooth speaker connected. The test uses Android’s alarm volume and audio routing, which can differ from spoken replies.
+
+Leave the Xiaomi on. Use **Stop alarm** in the notification or say “Hey Benedict, stop alarm” if the microphone is active. If the recurring alarm rings while Home Benedict is open or listening, Benedict can read the morning briefing after you stop it. Enable the morning briefing separately under Spoken routines.
 
 ## Connect your main phone
 
@@ -101,7 +112,7 @@ Benedict reads assignment titles, due dates and instructions from Microsoft Grap
 
 Choose the town under **Weather, web & routes** for [Open-Meteo](https://open-meteo.com/) forecasts and driving routes via [OSM routing](https://routing.openstreetmap.de/). BBC News supplies the weekend headlines. For a ski resort, paste its official status or lift-report page in Settings. Benedict can quote status text from the saved page and show the source. Sites that render their lift report with JavaScript may need to be opened in the browser. For other lookups, you can optionally supply a [Brave Search API key](https://brave.com/search/api/). With the key, Benedict reads a short source snippet and provides a link. Without it, you can open the web results from the reply card.
 
-For Pardubice transport, choose your departures, home and school stops and walking time. The app reads [Transitous](https://transitous.org/sources/), including data from DPMP and [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Service and live estimates depend on coverage.
+For Pardubice transport, choose your departures, home and school stops and walking time. “Town” means Palackého by default. Change it in the Xiaomi’s Pardubice settings or ask for a different named Pardubice stop. The app reads [Transitous](https://transitous.org/sources/), including data from DPMP and [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Service and live estimates depend on coverage.
 
 ## Voice and privacy
 
@@ -111,7 +122,7 @@ The English Vosk recognizer listens on the phone. The installed Android speech e
 
 The installer is signed under `app.benedict.voice`. Android requires the same signing key for updates. Never commit keystores or passwords.
 
-- SHA-256 of APK `0f2cd5575287b650b80a8f393778f15bdedc4afe96195f1883c1b807f2942618`
+- SHA-256 of APK `22d38b21b3c763ea3ec496639d7c6e29ba35dc09aac1450edc30bb3cefb3ba72`
 - SHA-256 of signing certificate `463f6dcbf628d3d04ed2663b360f36f7dc1e498b07376401fa3bc87616ad55e7`
 
 To build from source on Linux, use Java 21, Python 3, Android SDK Platform 35 and Build Tools 35.0.0. Set `ANDROID_HOME`, `BENEDICT_KEYSTORE` and `BENEDICT_KEYPASS` in the build environment. Use a private single-key PKCS12 keystore with matching key and store passwords. Run `python3 android/build.py` from the repository root. The script downloads and verifies the compiler, libraries and speech model and writes `android/build/Benedict-Voice.apk`. For an x86_64 emulator build set `BENEDICT_ABIS=x86_64`. A build using your own signing key requires a separate install.
