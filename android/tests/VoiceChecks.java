@@ -21,8 +21,35 @@ public final class VoiceChecks {
         assert Assistant.heard("hey benedict",false).equals("");
         assert Assistant.heard("hey benedict when is my bus",false).equals("when is my bus");
         assert Assistant.heard("what about the next one",true).equals("what about the next one");
-        assert Assistant.minutes("set a timer for five minutes")==5;
-        assert Assistant.minutes("a minute")==1;
+        timer("set a timer for five minutes",300000);
+        timer("add a timer and half a minute",30000);
+        timer("start a timer for forty seconds",40000);
+        timer("put on a timer for one and a half hours",5400000);
+        timer("start a countdown for two hours and thirty-five minutes",9300000);
+        timer("set a timer for one hundred and twenty seconds",120000);
+        timer("set a timer for a minute and a half",90000);
+        timer("please start a quarter of an hour timer",900000);
+        timer("set a timer for 1:15",75000);
+        timer("set a timer for 1:20:45",4845000);
+        timer("start timer for 2h30m15s",9015000);
+        timer("set a timer for 0.75 minutes",45000);
+        timer("set a timer for one point five minutes",90000);
+        timer("timer for three quarters of an hour",2700000);
+        timer("timer for 1 1/2 minutes",90000);
+        assert TimerDuration.command("add a timer").isEmpty();
+        assert CalendarWrite.datedIntent("add a timer workshop next Friday");
+        assert TimerDuration.command("how much time is left on the timer")==null;
+        assert TimerDuration.status("how much time is left on the timer");
+        assert TimerDuration.cancel("stop the timer");
+        assert TimerDuration.millis("five minutes, and ten seconds")==310000;
+        assert TimerDuration.millis("0 seconds")==0;
+        assert TimerDuration.millis("-3 minutes")==0;
+        assert TimerDuration.millis("1:99")==0;
+        assert TimerDuration.millis("999999999999999999 days")==0;
+        assert TimerDuration.millis("five minutes tomorrow")==0;
+        assert Assistant.greeting(LocalTime.of(9,0)).equals("Good morning, Max.");
+        assert Assistant.greeting(LocalTime.of(19,0)).equals("Good evening, Max.");
+        assert Assistant.farewell("Good buy.");
         assert Network.privateIP("192.168.1.5");
         assert !Network.privateIP("192.168.1.5:11434");
         assert !Network.privateIP("8.8.8.8");
@@ -57,5 +84,10 @@ public final class VoiceChecks {
             System.out.println(Network.departures(station,Network.STATION));
             System.out.println(Network.route(station,square,5));
         }
+    }
+    private static void timer(String phrase,long millis) {
+        String duration=TimerDuration.command(phrase);
+        assert duration!=null && TimerDuration.millis(duration)==millis : phrase+" -> "+duration+
+                " ("+(duration==null?"not recognized":TimerDuration.millis(duration))+")";
     }
 }

@@ -45,6 +45,25 @@ public final class HomeChecks {
         assert HomeSync.applyChanges(old,changes,"school").length()==0;
         assert CalendarWrite.time("eight a.m.").equals(LocalTime.of(8,0));
         assert CalendarWrite.time("ten thirty a.m.").equals(LocalTime.of(10,30));
+        LocalDate today=LocalDate.of(2026,1,16);
+        assert CalendarDates.requestedPart("what am i doing on the 29").equals("the 29");
+        assert CalendarDates.dayOnly("the twenty ninth");
+        assert CalendarDates.withMonth("the twenty ninth","march",today).equals(LocalDate.of(2026,3,29));
+        assert CalendarDates.withMonth("the 29","next month",LocalDate.of(2028,1,27)).equals(LocalDate.of(2028,2,29));
+        assert CalendarDates.requested("what am i doing on january 29th",today).equals(today.withDayOfMonth(29));
+        assert CalendarDates.requested("what's on the twenty ninth of december",today).equals(LocalDate.of(2026,12,29));
+        assert CalendarDates.requested("what am i doing the day after tomorrow",today).equals(today.plusDays(2));
+        assert CalendarWrite.datedIntent("add Grandparents visiting tomorrow");
+        assert CalendarWrite.timePart("add Grandparents visiting tomorrow").isEmpty();
+        String allDay=CalendarWrite.replaceTime("add Grandparents visiting tomorrow","all day");
+        assert CalendarWrite.parse(allDay,friday).getString("event").equals("Grandparents visiting");
+        assert CalendarWrite.parse("add Cousin’s birthday tomorrow all day",friday).getBoolean("allDay");
+        assert CalendarWrite.parse("add Train to Prague on Tuesday at eight forty five a.m.",friday)
+                .getString("start").equals("2026-01-20T08:45");
+        assert CalendarWrite.parse(CalendarWrite.replaceDate("add Dentist on the 29th at noon",today.withDayOfMonth(29)),friday)
+                .getString("start").equals("2026-01-29T12:00");
+        assert CalendarWrite.parse("add to my calendar Catch up with Luisa on February 3 at quarter to seven p.m.",friday)
+                .getString("start").equals("2026-02-03T18:45");
         AppUpdates.Release release=AppUpdates.parse(new JSONObject().put("version","1.4").put("code",5));
         assert release.code==5 && release.page().endsWith("/Benedict.app/home-benedict.html");
         boolean invalidRelease=false;

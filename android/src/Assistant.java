@@ -24,8 +24,7 @@ final class Assistant {
     private String previousLink="", previousTitle="";
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm");
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("EEE d MMM",Locale.ENGLISH);
-    private static final Pattern WAKE = Pattern.compile("^(?:(?:hey|hi|i|a|okay|ok|hello)\\s+)?benedict\\b[,\\s]*",Pattern.CASE_INSENSITIVE);
-    private static final String[] NUMBERS = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty").split(" ");
+    private static final Pattern WAKE = Pattern.compile("^(?:(?:hey|hi|i|a|okay|ok|hello|good morning|good afternoon|good evening)\\s+)?benedict\\b[,\\s]*",Pattern.CASE_INSENSITIVE);
     private List<String> routes = Collections.emptyList();
     private Instant lookup = Instant.EPOCH;
     private int index;
@@ -47,17 +46,12 @@ final class Assistant {
         return match.replaceFirst("").trim();
     }
 
-    static int minutes(String q) {
-        String text = q.replaceAll("\\ban? minute\\b","one minute");
-        for (int i=1;i<NUMBERS.length;i++) text = text.replaceAll("\\b"+NUMBERS[i]+"\\b",String.valueOf(i));
-        Matcher m = Pattern.compile("\\b(\\d{1,3}|thirty|forty|fifty) minutes?\\b").matcher(text);
-        if (!m.find()) return 0;
-        switch (m.group(1)) {
-            case "thirty": return 30;
-            case "forty": return 40;
-            case "fifty": return 50;
-            default: return Integer.parseInt(m.group(1));
-        }
+    static String greeting(LocalTime time) {
+        return "Good "+Routine.period(time)+", Max.";
+    }
+
+    static boolean farewell(String phrase) {
+        return phrase.toLowerCase(Locale.ROOT).trim().replaceAll("[.!?]+$","").matches("bye|good[ -]?bye|good buy|good night|see you");
     }
 
     static String day(LocalDate date) {
@@ -67,9 +61,13 @@ final class Assistant {
     }
 
     String calendar(boolean tomorrow) {
+        return calendar(LocalDate.now().plusDays(tomorrow ? 1 : 0));
+    }
+
+    private String calendar(LocalDate date) {
         if (app.checkSelfPermission(Manifest.permission.READ_CALENDAR)!=PackageManager.PERMISSION_GRANTED)
             return "Enable Calendar in settings to use this phone's events.";
-        LocalDate date = LocalDate.now().plusDays(tomorrow ? 1 : 0);
+        boolean today=date.equals(LocalDate.now());
         ZoneId zone = ZoneId.systemDefault();
         long start = date.atStartOfDay(zone).toInstant().toEpochMilli();
         long end = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli();
@@ -87,12 +85,12 @@ final class Assistant {
                 ZonedDateTime begin = Instant.ofEpochMilli(cursor.getLong(1)).atZone(source);
                 ZonedDateTime finish = Instant.ofEpochMilli(cursor.getLong(2)).atZone(source);
                 if (begin.toLocalDate().isAfter(date) || !finish.isAfter(date.atStartOfDay(source)) ||
-                        (!all && !tomorrow && finish.toInstant().isBefore(Instant.now()))) continue;
+                        (!all && today && finish.toInstant().isBefore(Instant.now()))) continue;
                 String title = cursor.getString(0);
                 if (title==null || title.trim().isEmpty()) title = "Busy";
-                String at = all ? "all day" : !tomorrow && begin.toInstant().isBefore(Instant.now()) ? "now" : "at "+begin.format(CLOCK);
+                String at = all ? "all day" : today && begin.toInstant().isBefore(Instant.now()) ? "now" : "at "+begin.format(CLOCK);
                 events.add(title + ", " + at + ".");
-                if (!tomorrow && title.toLowerCase(Locale.ROOT).matches(".*(grandparents|grandma|grandpa|weekend away|flight).*"))
+                if (today && title.toLowerCase(Locale.ROOT).matches(".*(grandparents|grandma|grandpa|weekend away|flight).*"))
                     events.add("Remember to pack before leaving.");
             }
         } catch (RuntimeException e) { return "I couldn't read the calendar on this phone."; }
@@ -254,7 +252,7 @@ final class Assistant {
         LocalTime time=LocalTime.now();
         String period=Routine.period(time);
         boolean weekend=Routine.weekend(date);
-        String report="Hello. Good "+period+". It's "+date.format(DAY)+" at "+time.format(CLOCK)+". ";
+        String report=greeting(time)+" Here is your briefing for "+date.format(DAY)+". The time is "+time.format(CLOCK)+". ";
         if (requested.equals("evening") || period.equals("evening")) {
             report+=calendar(true)+" "+items(true,"tomorrow")+" "+items(false,"tomorrow");
         } else {
@@ -328,10 +326,105 @@ final class Assistant {
         return "I'll read the "+label+" at "+time.format(DateTimeFormatter.ofPattern("h:mm a",Locale.UK))+".";
     }
 
+    private String askFor(String field,String value,String question) throws JSONException {
+        expires=Instant.now().plusSeconds(45);
+        draft=new JSONObject().put(field,value).put("question",question);
+        return question;
+    }
+
+    private String calendarProposal(String command) throws Exception {
+        String date=CalendarWrite.datePart(command);
+        if (date.isEmpty()) {
+            String title=CalendarWrite.titleWithoutDate(command);
+            if (title.isEmpty()) return "What would you like to add to your calendar?";
+            if (title.length()>160) return "Please keep the event title under 160 characters.";
+            return askFor("eventDate",title,"Which date should I use for "+title+"?");
+        }
+        if (CalendarDates.dayOnly(date))
+            return askFor("eventMonth",command,"Which month do you mean for "+date+"?");
+        String time=CalendarWrite.timePart(command);
+        if (time.isEmpty())
+            return askFor("eventTime",command,"What time should it start? You can also say all day.");
+        try {
+            JSONObject proposal=CalendarWrite.parse(command,LocalDateTime.now());
+            long id=prefs.getLong("calendarId",-1);
+            if (!CalendarWrite.writable(app).containsKey(id)) return "Please choose a writable calendar in Benedict Settings first.";
+            expires=Instant.now().plusSeconds(45);
+            draft=proposal.put("calendarId",id);
+            return "Shall I add "+proposal.getString("event")+" on "+proposal.getString("label")+"? Please confirm or cancel.";
+        } catch (IllegalArgumentException | DateTimeException invalid) {
+            if (invalid.getMessage()!=null && invalid.getMessage().contains("say a.m. or p.m."))
+                return askFor("eventPeriod",command,"Did you mean a.m. or p.m.?");
+            return "I could not use that date and time. Could you give me a future date and a clear time?";
+        }
+    }
+
+    private String readCalendar(String question) throws JSONException {
+        String date=CalendarDates.requestedPart(question);
+        if (CalendarDates.dayOnly(date))
+            return askFor("calendarMonth",date,"Which month do you mean for "+date+"?");
+        try {
+            return calendar(CalendarDates.requested(question,LocalDate.now()));
+        } catch (DateTimeException | IllegalArgumentException invalid) {
+            return "Which date would you like me to check?";
+        }
+    }
+
+    private String calendarFollowup(JSONObject pending,String spoken,String q) throws Exception {
+        if (pending==null || !pending.has("question") || expires.isBefore(Instant.now())) return null;
+        if (pending.has("schoolDate")) {
+            String date=q.replaceFirst("^(?:on|for) ","");
+            if (date.matches(CalendarDates.DATE))
+                return answer("add "+pending.getString("schoolType")+" "+pending.getString("schoolDate")+" "+date);
+        }
+        if (pending.has("schoolMonth")) {
+            try {
+                LocalDate date=CalendarDates.withMonth(pending.getString("schoolMonth"),q,LocalDate.now());
+                if (date!=null) return answer("add "+pending.getString("schoolType")+" "+pending.getString("schoolTitle")+" "+date);
+            } catch (DateTimeException invalid) {
+                draft=pending;
+                return "That month does not have that date. Which month did you mean?";
+            }
+        }
+        if (pending.has("eventDate")) {
+            String date=spoken.replaceFirst("(?i)^(?:on|for) ","").replaceFirst("^(?=\\d{1,2}(?: |$))","the ");
+            String command="add "+pending.getString("eventDate")+" "+date;
+            return CalendarWrite.datedIntent(command) ? calendarProposal(command) : null;
+        }
+        if (pending.has("eventMonth") || pending.has("calendarMonth")) {
+            String command=pending.optString("eventMonth");
+            String day=command.isEmpty() ? pending.getString("calendarMonth") : CalendarWrite.datePart(command);
+            try {
+                LocalDate date=CalendarDates.withMonth(day,q,LocalDate.now());
+                if (date==null) return null;
+                return command.isEmpty() ? calendar(date) : calendarProposal(CalendarWrite.replaceDate(command,date));
+            } catch (DateTimeException invalid) {
+                String field=command.isEmpty()?"calendarMonth":"eventMonth";
+                return askFor(field,pending.getString(field),"That month does not have that date. Which month did you mean?");
+            }
+        }
+        if (pending.has("eventPeriod")) {
+            String period=q.replaceAll("[. ]","");
+            if (period.equals("am") || period.equals("pm")) {
+                String command=pending.getString("eventPeriod");
+                return calendarProposal(CalendarWrite.replaceTime(command,CalendarWrite.timePart(command)+" "+period));
+            }
+        }
+        if (pending.has("eventTime") || pending.has("eventPeriod")) {
+            String time=spoken.replaceFirst("(?i)^at ","");
+            if (time.toLowerCase(Locale.ROOT).matches("all day|noon|midnight|(?:(?:half|a quarter|quarter) (?:past|to) |\\d|one\\b|two\\b|three\\b|four\\b|five\\b|six\\b|seven\\b|eight\\b|nine\\b|ten\\b|eleven\\b|twelve\\b|twenty\\b).*$"))
+                return calendarProposal(CalendarWrite.replaceTime(pending.optString("eventTime",pending.optString("eventPeriod")),time));
+        }
+        return null;
+    }
+
     String answer(String phrase) throws Exception {
         linkUrl=linkTitle="";
-        String q = phrase.toLowerCase(Locale.ENGLISH).trim().replaceAll("[.?!]+$","");
-        if (q.isEmpty() || q.matches("hello|hi|hey")) return "Hello. How can I help?";
+        String spoken=phrase.trim().replaceFirst("(?i)^please[, ]+","").replaceFirst("[?!]+$","");
+        String q=spoken.toLowerCase(Locale.ENGLISH).replaceAll("[.?!]+$","");
+        if (farewell(q)) { draft=null; return "Goodbye, Max."; }
+        if (q.isEmpty() || q.matches("hello|hi|hey|good (?:morning|afternoon|evening)"))
+            return greeting(LocalTime.now())+" How may I help you?";
         if (q.matches("(?:send|share)(?: the| that| this| last)? link(?: to (?:my )?phone)?")) {
             if (previousLink.isEmpty()) return "Find a link first.";
             linkUrl=previousLink; linkTitle=previousTitle;
@@ -358,6 +451,10 @@ final class Assistant {
             draft = null;
             if (proposal==null || expires.isBefore(Instant.now())) return "Nothing is waiting for confirmation.";
             if (q.matches("cancel|no|never mind")) return "Cancelled.";
+            if (proposal.has("question")) {
+                draft=proposal;
+                return proposal.getString("question");
+            }
             if (proposal.optBoolean("spokenReminder")) {
                 return reminders.add(proposal,Instant.now(),ZoneId.systemDefault())
                         ? "I'll remind you to "+proposal.getString("event")+" on "+proposal.getString("label")+"."
@@ -388,33 +485,23 @@ final class Assistant {
             }
             return "Saved in "+key+" on this phone.";
         }
+        JSONObject pending=draft;
         draft = null;
-        if (q.matches("^(?:schedule|create (?:(?:a )?calendar |an )?event|add (?:(?:a )?calendar |an )?event|add to (?:my )?calendar|(?:add|put) .+ (?:to|on|in) (?:my |the )?calendar).*")) {
-            long id=prefs.getLong("calendarId",-1);
-            String calendar=CalendarWrite.writable(app).get(id);
-            if (calendar==null) return "Choose a writable calendar in Benedict Settings first.";
-            String spoken=phrase.trim().replaceFirst("(?i)^add to (?:my )?calendar ","add calendar event ").replaceFirst("[?!]+$","");
-            try {
-                JSONObject proposal=CalendarWrite.parse(spoken,LocalDateTime.now()).put("calendarId",id);
-                expires=Instant.now().plusSeconds(45);
-                draft=proposal;
-                return "Add "+proposal.getString("event")+" on "+proposal.getString("label")+" to "+calendar+"? Say confirm or cancel.";
-            } catch (IllegalArgumentException | DateTimeException invalid) {
-                return invalid instanceof DateTimeException ? "Choose a valid date and clock time." : invalid.getMessage();
-            }
-        }
+        String followup=calendarFollowup(pending,spoken,q);
+        if (followup!=null) return followup;
+        if (CalendarWrite.explicitIntent(q)) return calendarProposal(spoken);
         String control=spokenSetting(q);
         if (control!=null) return control;
         if (q.startsWith("remind me to ") && q.contains(" at ")) {
-            String spoken=phrase.trim().replaceFirst("(?i)^remind me to ","schedule ").replaceFirst("[?!]+$","");
+            String reminder=spoken.replaceFirst("(?i)^remind me to ","schedule ");
             try {
-                JSONObject proposal=CalendarWrite.parse(spoken,LocalDateTime.now());
-                if (proposal.optBoolean("allDay")) return "Include the day and time. Say remind me to pack tomorrow at eight a.m.";
+                JSONObject proposal=CalendarWrite.parse(reminder,LocalDateTime.now());
+                if (proposal.optBoolean("allDay")) return "What day and time would you like the reminder?";
                 expires=Instant.now().plusSeconds(45);
                 draft=proposal.put("spokenReminder",true);
                 return "Remind you to "+proposal.getString("event")+" on "+proposal.getString("label")+"? Say confirm or cancel.";
             } catch (IllegalArgumentException | DateTimeException invalid) {
-                return "Give me a future day and time, including a.m. or p.m. For example, remind me to pack tomorrow at eight a.m.";
+                return "What day and time would you like the reminder?";
             }
         }
         Matcher done = Pattern.compile("^(?:mark |complete |finish )(?:the )?(?:task )?(.+?)(?: as done| done| complete)?$").matcher(q);
@@ -433,19 +520,32 @@ final class Assistant {
             draft=matches.get(0).put("complete",true);
             return "Mark "+done.group(1)+" done? Say confirm or cancel.";
         }
-        String days="today|tomorrow|(?:next )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|\\d{4}-\\d{2}-\\d{2}";
-        q=q.replaceFirst("^add (?:a |an )?(.+?) (test|assignment) ("+days+")$","add $2 $1 $3");
+        String days=CalendarDates.DATE;
+        q=q.replaceFirst("^add (?:a |an )?(.+?) (test|assignment|homework) (?:on |for )?("+days+")$","add $2 $1 $3");
         Matcher add = Pattern.compile("^(?:add (?:a |an )?(test|homework|assignment|task)(?: called)?|remind me to) (.+?)(?: ("+days+"))?$").matcher(q);
         if (add.matches()) {
             String type = add.group(1);
             boolean school = type!=null && !type.equals("task");
             String title = add.group(2);
             String date = add.group(3);
-            if (school && date==null) return "Say add test, the subject, and the day it’s due.";
+            if (school && date==null) {
+                String question=askFor("schoolDate",title,"Which day is "+title+" due?");
+                draft.put("schoolType",type);
+                return question;
+            }
             if (title.length()>160) return "Keep the title under 160 characters.";
             String due="";
+            if (school && date!=null && CalendarDates.dayOnly(date)) {
+                String question=askFor("schoolMonth",date,"Which month do you mean for "+date+"?");
+                draft.put("schoolTitle",title).put("schoolType",type);
+                return question;
+            }
             if (date!=null) {
-                try { due=CalendarWrite.parse("schedule item "+date,LocalDateTime.now()).getString("start").substring(0,10); }
+                try {
+                    LocalDate day=CalendarDates.parse(date,LocalDate.now());
+                    if (day.isBefore(LocalDate.now())) return "Which future date should I use?";
+                    due=day.toString();
+                }
                 catch (IllegalArgumentException | DateTimeException invalid) { return "Choose a future due date."; }
             }
             expires = Instant.now().plusSeconds(40);
@@ -453,7 +553,8 @@ final class Assistant {
                     .put(school?"title":"text",title).put(school?"date":"due",due);
             return "Save "+title+(date==null?"":" for "+date)+"? Say confirm or cancel.";
         }
-        if (q.matches(".*\\b(briefing|brief me|good morning|start my day)\\b.*"))
+        if (q.startsWith("add ")) return calendarProposal(spoken);
+        if (q.matches(".*\\b(briefing|brief me|start my day)\\b.*"))
             return briefing(q.contains("evening")?"evening":"");
         Matcher search=Pattern.compile("^(?:search(?: the web)?(?: for)?|look up|find online) (.+)$").matcher(q);
         if (search.matches()) return result(online.search(search.group(1)));
@@ -484,16 +585,21 @@ final class Assistant {
             }
             return upcoming.isEmpty()?"No matching Teams assignments.":String.join(" ",upcoming);
         }
-        if (q.matches(".*\\b(calendar|next event|schedule|agenda|what.s next|what is next|what am i doing)\\b.*"))
-            return calendar(q.contains("tomorrow"));
+        if (q.matches(".*\\b(calendar|next event|schedule|agenda|what.s next|what is next|what am i doing|what do i have|what have i got)\\b.*") ||
+                q.matches("^what(?:'s| is) on .+") && CalendarDates.hasRequestedDate(q))
+            return readCalendar(q);
         boolean school = q.matches(".*\\b(school|study|homework|tests?|exams?|assignments?|due)\\b.*");
         if (school || q.matches(".*\\b(tasks?|to do list)\\b.*")) {
             String result = items(school,q.contains("tomorrow")?"tomorrow":q.contains("today")?"today":"");
             return result.isEmpty()?"No matching items saved on this phone.":result;
         }
+        if (pending!=null && pending.has("question") && expires.isAfter(Instant.now())) {
+            draft=pending;
+            return pending.getString("question");
+        }
         String host = prefs.getString("pi","");
         if (!host.isEmpty() && !q.matches(".*\\b(my|our|password|passcode|secret)\\b.*"))
             return Network.chat(host,prefs.getString("model",""),phrase);
-        return "Try ‘Bus departures’, ‘Read my briefing’, ‘Add test maths tomorrow’, or ‘Set a timer for five minutes’.";
+        return "I did not understand that request. Could you rephrase it, please?";
     }
 }
