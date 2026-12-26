@@ -46,7 +46,7 @@ public final class HomeChecks {
         assert CalendarWrite.time("eight a.m.").equals(LocalTime.of(8,0));
         assert CalendarWrite.time("ten thirty a.m.").equals(LocalTime.of(10,30));
         AppUpdates.Release release=AppUpdates.parse(new JSONObject().put("version","1.4").put("code",5));
-        assert release.code==5 && release.page().endsWith("/releases/tag/home-benedict-v1.4");
+        assert release.code==5 && release.page().endsWith("/Benedict.app/home-benedict.html");
         boolean invalidRelease=false;
         try { AppUpdates.parse(new JSONObject().put("version","https://example.com").put("code",6)); }
         catch (IllegalArgumentException invalid) { invalidRelease=true; }

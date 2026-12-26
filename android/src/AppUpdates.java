@@ -11,7 +11,7 @@ import org.json.JSONObject;
 
 final class AppUpdates {
     private static final String MANIFEST="https://maxarthurtrott-sys.github.io/Benedict.app/voice-release.json";
-    private static final String RELEASES="https://github.com/maxarthurtrott-sys/Benedict.app/releases/tag/home-benedict-v";
+    private static final String DOWNLOAD_PAGE="https://maxarthurtrott-sys.github.io/Benedict.app/home-benedict.html";
     private static final int NOTICE=23;
 
     static final class Release {
@@ -23,7 +23,7 @@ final class AppUpdates {
             this.code=code;
         }
 
-        String page() { return RELEASES+version; }
+        String page() { return DOWNLOAD_PAGE; }
     }
 
     static Release parse(JSONObject response) throws Exception {
@@ -63,7 +63,7 @@ final class AppUpdates {
         PendingIntent open=PendingIntent.getActivity(app,NOTICE,link,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
         manager.notify(NOTICE,new Notification.Builder(app,"updates").setSmallIcon(R.drawable.wave)
                 .setContentTitle("Home Benedict "+release.version+" is available")
-                .setContentText("Tap to open the signed update on GitHub.")
+                .setContentText("Tap to open the signed download.")
                 .setContentIntent(open).setAutoCancel(true).build());
         prefs.edit().putInt("lastUpdateNotice",release.code).apply();
     }

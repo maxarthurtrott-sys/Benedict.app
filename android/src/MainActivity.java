@@ -406,7 +406,7 @@ public final class MainActivity extends Activity {
                 if (release==null) toast("Could not check for updates. Check Wi-Fi and try again.");
                 else if (!AppUpdates.newer(this,release)) toast("Home Benedict is up to date.");
                 else new AlertDialog.Builder(this).setTitle("Home Benedict "+release.version)
-                        .setMessage("Open the release page and download the APK. Android will ask you to approve the update.")
+                        .setMessage("Open the download page and download the APK. Android will ask you to approve the update.")
                         .setPositiveButton("Open download page",(dialog,which)->open(release.page()))
                         .setNegativeButton("Later",null).show();
             });

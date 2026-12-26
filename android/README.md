@@ -1,6 +1,6 @@
 # Benedict Voice for Android
 
-[Download the signed Android app](https://github.com/maxarthurtrott-sys/Benedict.app/releases/download/home-benedict-v1.4/Benedict-Voice.apk) · Version 1.4 · 46 MiB · Android 8 or later · ARM64 and ARMv7
+[Download the signed Android app](https://maxarthurtrott-sys.github.io/Benedict.app/home-benedict.html) · Version 1.4 · 46 MiB · Android 8 or later · ARM64 and ARMv7
 
 Benedict Voice can turn a spare Android phone into a bedside speaker and clock. The PC and the Raspberry Pi can both be off. The Home sync feature pairs it with the Benedict web app on your main phone.
 
@@ -109,7 +109,7 @@ The English Vosk recognizer listens on the phone. The installed Android speech e
 
 The installer is signed under `app.benedict.voice`. Android requires the same signing key for updates. Never commit keystores or passwords.
 
-- SHA-256 of APK `7e4ed0cf528be41ba13f41cf29f38ed942797d4040efdbcbefe68fdaef88250a`
+- SHA-256 of APK `a3a7c9e742a4b2a0fdc0f4f1215cc8b41e8140695372ea63326eceb07bcc3efd`
 - SHA-256 of signing certificate `463f6dcbf628d3d04ed2663b360f36f7dc1e498b07376401fa3bc87616ad55e7`
 
 To build from source on Linux, use Java 21, Python 3, Android SDK Platform 35 and Build Tools 35.0.0. Set `ANDROID_HOME`, `BENEDICT_KEYSTORE` and `BENEDICT_KEYPASS` in the build environment. Use a private single-key PKCS12 keystore with matching key and store passwords. Run `python3 android/build.py` from the repository root. The script downloads and verifies the compiler, libraries and speech model and writes `android/build/Benedict-Voice.apk`. For an x86_64 emulator build set `BENEDICT_ABIS=x86_64`. A build using your own signing key requires a separate install.
