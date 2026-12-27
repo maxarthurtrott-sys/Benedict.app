@@ -108,6 +108,25 @@ public final class HomeChecks {
         ZonedDateTime sundayNight=saturdayNine.plusDays(1).withHour(21);
         long monday=LocalDate.of(2026,1,19).atTime(seven).atZone(prague).toInstant().toEpochMilli();
         assert MorningAlarm.next(sundayNight,true,seven,nine,0).at==monday;
+        JSONObject model=new JSONObject().put("action","calendar_add").put("title","Dinner")
+                .put("date","tomorrow").put("time","six p.m.");
+        OllamaIntent grounded=OllamaIntent.parse(model.toString(),"pencil dinner in for tomorrow at six p.m.");
+        assert grounded.dateToUse().equals("tomorrow") && grounded.time.equals("six p.m.");
+        OllamaIntent ungrounded=OllamaIntent.parse(model.toString(),"pencil dinner in for tomorrow");
+        assert ungrounded.time.isEmpty();
+        assert OllamaIntent.parse(model.toString(),"pencil dinner in for the day after tomorrow").date.equals("the day after tomorrow");
+        assert OllamaIntent.sensitive("my API key is private");
+        assert !OllamaIntent.sensitive("what is on my calendar");
+        assert OllamaIntent.mightBeARequest("could you pencil dinner into my diary");
+        assert OllamaIntent.parse(new JSONObject().put("action","reply").put("reply","I have scheduled the alarm.").toString(),"set my alarm").generalReply().isEmpty();
+        assert AlarmTone.briefAfterDismiss(true,true,false,true);
+        assert !AlarmTone.briefAfterDismiss(true,false,false,true);
+        assert !AlarmTone.briefAfterDismiss(true,true,true,true);
+        assert !AlarmTone.briefAfterDismiss(true,true,false,false);
+        boolean invalidAction=false;
+        try { OllamaIntent.parse(new JSONObject().put("action","confirm").toString(),"okay"); }
+        catch (JSONException invalid) { invalidAction=true; }
+        assert invalidAction;
         AppUpdates.Release release=AppUpdates.parse(new JSONObject().put("version","1.4").put("code",5));
         assert release.code==5 && release.page().endsWith("/Benedict.app/home-benedict.html");
         boolean invalidRelease=false;

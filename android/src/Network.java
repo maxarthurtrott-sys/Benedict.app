@@ -244,11 +244,16 @@ final class Network {
         return new JSONObject(response).getJSONArray("cards");
     }
 
-    static String chat(String host,String model,String query) throws Exception {
-        if (!privateIP(host)) throw new IOException();
-        JSONObject prompt = new JSONObject().put("model",model).put("stream",false).put("prompt",query)
-                .put("system","You are Benedict, a voice assistant. Answer in two short sentences. You cannot see accounts, look up live facts or perform actions.")
-                .put("options",new JSONObject().put("num_predict",130));
-        return new JSONObject(request("http://"+host+":11434/api/generate",prompt)).getString("response").trim();
+    static OllamaIntent interpret(String host,String model,String query,LocalDateTime now) throws Exception {
+        if (!privateIP(host) || !model.matches("[a-zA-Z0-9][a-zA-Z0-9:/._-]{0,119}") ||
+                model.toLowerCase(Locale.ROOT).matches(".*(?:[:\\-]cloud)(?:[:\\-].*)?"))
+            throw new IOException("An installed local model is required");
+        JSONObject format=OllamaIntent.schema();
+        JSONObject prompt=new JSONObject().put("model",model).put("stream",false).put("think",false).put("format",format)
+                .put("system",OllamaIntent.SYSTEM).put("prompt",
+                        new JSONObject().put("local_datetime",now.toString()).put("spoken_request",query).toString())
+                .put("options",new JSONObject().put("temperature",0).put("num_predict",220).put("num_ctx",2048));
+        String response=new JSONObject(request("http://"+host+":11434/api/generate",prompt)).getString("response");
+        return OllamaIntent.parse(response,query);
     }
 }

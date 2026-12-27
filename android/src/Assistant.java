@@ -21,6 +21,7 @@ final class Assistant {
     final Study study=new Study();
     final SpokenReminders reminders;
     String linkUrl="", linkTitle="";
+    long confirmedModelTimer;
     private String previousLink="", previousTitle="";
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm");
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("EEE d MMM",Locale.ENGLISH);
@@ -420,6 +421,52 @@ final class Assistant {
         }
     }
 
+    private String timerProposal(String duration) throws JSONException {
+        long millis=TimerDuration.millis(duration);
+        if (millis<1) return askFor("timerLength","","How long should I set the timer for, Max?");
+        expires=Instant.now().plusSeconds(45);
+        draft=new JSONObject().put("modelTimer",millis);
+        return "Set a timer for "+TimerDuration.spoken(millis)+"? You can say okay.";
+    }
+
+    private String interpret(String spoken,String q,boolean onlyAction) throws Exception {
+        String host=prefs.getString("pi",""), model=prefs.getString("model","");
+        if (host.isEmpty() || model.isEmpty() || OllamaIntent.sensitive(q) || spoken.length()>600) return null;
+        OllamaIntent intent;
+        try { intent=Network.interpret(host,model,spoken,LocalDateTime.now()); }
+        catch (Exception offline) { return "I could not get a response from the Ollama model on your Pi, Max."; }
+        String date=intent.dateToUse();
+        String time=intent.time.replaceFirst("^at ","");
+        switch (intent.action) {
+            case "calendar_add":
+                if (intent.title.isEmpty()) return calendarProposal("add");
+                if (date.isEmpty()) {
+                    String question=askFor("eventDate",intent.title,"Which date should I use for "+intent.title+"?");
+                    if (CalendarWrite.looksLikeTime(time)) draft.put("eventClock",time);
+                    return question;
+                }
+                return calendarProposal("add calendar event "+intent.title+" "+date+
+                        (CalendarWrite.looksLikeTime(time)?" at "+time:""));
+            case "calendar_read":
+                if (date.isEmpty()) date=CalendarDates.requestedPart(q);
+                if (date.isEmpty() && !intent.date.isEmpty())
+                    return askFor("calendarReadDate","","Which date would you like me to check?");
+                return readCalendar("calendar "+date);
+            case "timer":
+                return timerProposal(intent.duration);
+            case "wake_alarm":
+                String phrase="set an alarm for "+(date.matches("today|tomorrow")?date+" at ":"")+time;
+                if (!CalendarWrite.looksLikeTime(time) || !date.isEmpty() && !date.matches("today|tomorrow"))
+                    return askFor("alarmTime","set an alarm for ","What time would you like the alarm, Max?");
+                return answer(phrase);
+            case "reply":
+                String reply=intent.generalReply();
+                return onlyAction || reply.isEmpty() ? null : reply;
+            default:
+                return null;
+        }
+    }
+
     private String followup(JSONObject pending,String spoken,String q) throws Exception {
         if (pending==null || expires.isBefore(Instant.now())) return null;
         if (pending.has("calendarId") && pending.has("event")) {
@@ -427,6 +474,8 @@ final class Assistant {
             if (revision!=null) return calendarProposal(revision);
         }
         if (!pending.has("question")) return null;
+        if (pending.has("timerLength") && TimerDuration.millis(q)>0) return timerProposal(q);
+        if (pending.has("calendarReadDate") && CalendarDates.hasRequestedDate(q)) return readCalendar(q);
         if (pending.has("alarmPeriod") && q.replaceAll("[. ]","").matches("am|pm"))
             return answer(MorningAlarm.withPeriod(pending.getString("alarmPeriod"),q.replaceAll("[. ]","")));
         if (pending.has("alarmTime") && q.matches("(?:(?:today|tomorrow) )?(?:at )?(?:[0-9].*|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|half|quarter|noon|midnight)\\b.*)"))
@@ -451,7 +500,10 @@ final class Assistant {
         if (pending.has("eventDate")) {
             String date=spoken.replaceFirst("(?i)^(?:on|for) ","").replaceFirst("^(?=\\d{1,2}(?: |$))","the ");
             String command="add "+pending.getString("eventDate")+" "+date;
-            return CalendarWrite.datedIntent(command) ? calendarProposal(command) : null;
+            if (!CalendarWrite.datedIntent(command)) return null;
+            if (pending.has("eventClock") && CalendarWrite.timePart(command).isEmpty())
+                command=CalendarWrite.replaceTime(command,pending.getString("eventClock"));
+            return calendarProposal(command);
         }
         if (pending.has("eventMonth") || pending.has("calendarMonth")) {
             String command=pending.optString("eventMonth");
@@ -482,6 +534,7 @@ final class Assistant {
 
     String answer(String phrase) throws Exception {
         linkUrl=linkTitle="";
+        confirmedModelTimer=0;
         String spoken=Conversation.request(phrase);
         String q=spoken.toLowerCase(Locale.ENGLISH).replaceAll("[.?!]+$","");
         if (farewell(q)) { draft=null; return "Goodbye, Max."; }
@@ -522,6 +575,10 @@ final class Assistant {
             if (proposal.has("question")) {
                 draft=proposal;
                 return proposal.getString("question");
+            }
+            if (proposal.has("modelTimer")) {
+                confirmedModelTimer=proposal.getLong("modelTimer");
+                return "I have set your timer for "+TimerDuration.spoken(confirmedModelTimer)+".";
             }
             if (proposal.has("alarm")) return MorningAlarm.confirm(app,homeSync,proposal);
             if (proposal.optBoolean("spokenReminder")) {
@@ -639,6 +696,11 @@ final class Assistant {
             return "Save "+title+(date==null?"":" for "+date)+"? Say confirm or cancel.";
         }
         if (q.startsWith("add ") || q.startsWith("put ") && CalendarWrite.datedIntent(spoken)) return calendarProposal(spoken);
+        boolean triedModel=OllamaIntent.mightBeARequest(q) && pending==null;
+        if (triedModel) {
+            String inferred=interpret(spoken,q,true);
+            if (inferred!=null) return inferred;
+        }
         if (q.matches(".*\\b(briefing|brief me|start my day)\\b.*"))
             return briefing(q.contains("evening")?"evening":"");
         Matcher search=Pattern.compile("^(?:search(?: the web)?(?: for)?|look up|find online) (.+)$").matcher(q);
@@ -698,9 +760,10 @@ final class Assistant {
             return "I heard you, Max. Home Benedict cannot play music or radio.";
         if (q.matches("^(?:call|phone|text|message|send (?:a )?(?:text|message)) .+"))
             return "I heard you, Max. Home Benedict cannot make calls or send messages.";
-        String host = prefs.getString("pi","");
-        if (!host.isEmpty() && !q.matches(".*\\b(my|our|password|passcode|secret)\\b.*"))
-            return Network.chat(host,prefs.getString("model",""),phrase);
+        if (!triedModel) {
+            String inferred=interpret(spoken,q,false);
+            if (inferred!=null) return inferred;
+        }
         return "I heard you, Max. I do not have a way to help with that request yet.";
     }
 }

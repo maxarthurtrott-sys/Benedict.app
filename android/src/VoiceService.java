@@ -51,15 +51,11 @@ public final class VoiceService extends Service {
 
     private final BroadcastReceiver alarmUpdates=new BroadcastReceiver() {
         @Override public void onReceive(Context app,Intent intent) {
-            if (intent.getBooleanExtra("quiet",false)) {
+            if (intent.getBooleanExtra("briefing",false) && (listening || actor!=null)) {
+                assistant.prefs.edit().putString("lastDay",LocalDate.now().toString()).apply();
+                run("","morning");
+            } else if (intent.getBooleanExtra("quiet",false)) {
                 if (listening) waitForFollowup("Alarm silenced.");
-            } else if (intent.getBooleanExtra("briefing",false) &&
-                    assistant.prefs.getBoolean("morning",false) && (listening || actor!=null)) {
-                String today=LocalDate.now().toString();
-                if (!today.equals(assistant.prefs.getString("lastDay",""))) {
-                    assistant.prefs.edit().putString("lastDay",today).apply();
-                    run("","morning");
-                }
             } else if (AlarmTone.ringing && speaking) silence();
             render();
         }
@@ -413,17 +409,21 @@ public final class VoiceService extends Service {
             say(turn,"How long should I set the timer for?",true);
             return true;
         }
+        startTimer(millis);
+        return true;
+    }
+
+    private void startTimer(long millis) {
         long now=SystemClock.elapsedRealtime();
         if (millis>Long.MAX_VALUE-now) {
             announce("That timer is too long to schedule. How long do you need?");
-            return true;
+            return;
         }
         ui.removeCallbacks(timerBell);
         alarm=now+millis;
         // Handler time uses uptime; the tick loop also checks the elapsed-time deadline after a wake.
         ui.postDelayed(timerBell,Math.min(millis,3_600_000L));
         announce("I have set your timer for "+TimerDuration.spoken(millis)+".");
-        return true;
     }
 
     private final Runnable timerBell=new Runnable() {
@@ -454,8 +454,10 @@ public final class VoiceService extends Service {
             try { result=scheduled ? assistant.briefing(routine) : assistant.answer(raw); }
             catch (Exception e) { result="I couldn't check that right now. Check your connection or the saved settings."; }
             String text=result, address=assistant.linkUrl, title=assistant.linkTitle;
+            long confirmed=scheduled ? 0 : assistant.confirmedModelTimer;
             ui.post(() -> {
                 if (id!=turn || destroyed) return;
+                if (confirmed>0) { startTimer(confirmed); return; }
                 linkUrl=address;
                 linkTitle=title;
                 if (text.isEmpty()) { question=""; reply="What can I help with?"; silence(); return; }
