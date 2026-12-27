@@ -14,7 +14,7 @@ final class CalendarDates {
     private static final String ORDINAL=String.join("|",ORDINALS)+"|(?:twenty|thirty)[ -](?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)";
     private static final String DAY="(?:\\d{1,2}(?:st|nd|rd|th|\\.)?|"+ORDINAL+")";
     private static final String MONTH_DAY="(?:(?:"+MONTH+") (?:the )?"+DAY+"|(?:the )?"+DAY+" (?:of )?(?:"+MONTH+"))(?: \\d{4})?";
-    static final String DATE="(?:today|tomorrow|tommorow|(?:the )?day after tomorrow|(?:(?:next|this) )?(?:"+WEEKDAY+")|"+
+    static final String DATE="(?:today|tonight|this (?:morning|afternoon|evening)|tomorrow|tommorow|(?:the )?day after tomorrow|(?:(?:next|this) )?(?:"+WEEKDAY+")|"+
             "\\d{4}-\\d{2}-\\d{2}|"+MONTH_DAY+"|the "+DAY+"|\\d{1,2}(?:st|nd|rd|th|\\.)|"+ORDINAL+")";
     private static final Pattern MONTH_FIRST=Pattern.compile("^("+MONTH+") (?:the )?("+DAY+")(?: (\\d{4}))?$");
     private static final Pattern DAY_FIRST=Pattern.compile("^(?:the )?("+DAY+") (?:of )?("+MONTH+")(?: (\\d{4}))?$");
@@ -51,7 +51,7 @@ final class CalendarDates {
 
     static LocalDate parse(String text, LocalDate today) {
         String value=text.trim().toLowerCase(Locale.ROOT);
-        if ("today".equals(value)) return today;
+        if (value.matches("today|tonight|this (?:morning|afternoon|evening)")) return today;
         if ("tomorrow".equals(value) || "tommorow".equals(value)) return today.plusDays(1);
         if (value.endsWith("day after tomorrow")) return today.plusDays(2);
         if (value.matches("\\d{4}-\\d{2}-\\d{2}")) return LocalDate.parse(value);

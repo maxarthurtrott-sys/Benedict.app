@@ -6,6 +6,22 @@ import java.util.List;
 import java.util.Locale;
 
 final class Conversation {
+    static String request(String raw) {
+        return raw.trim().replaceAll("\\s+"," ")
+                .replaceFirst("(?i)^(?:please[, ]+)?(?:can you|could you|would you|will you|i['’]?d like you to|i would like you to) ", "")
+                .replaceFirst("(?i)^please[, ]+", "").replaceFirst("(?i)^just (?=add |put |set |schedule |create |start )","").replaceFirst("[?!]+$", "")
+                .replaceFirst("(?i)[, ]+please[.]*$", "").trim();
+    }
+
+    static boolean agrees(String text) {
+        String q=text.trim().toLowerCase(Locale.ROOT).replaceAll("[,.?!]+"," ").trim().replaceAll("\\s+"," ");
+        return q.matches("(?:ok|okay|okey|oukey|yes|yeah|yep|sure|all right|alright|go ahead|sounds good|that(?:['’]?s| is) (?:right|fine))(?: (?:please|do it|save it|add it|set it|go ahead))?");
+    }
+
+    static boolean declines(String text) {
+        return text.matches("cancel|no|no thanks|no, thanks|never mind|nevermind|don['’]?t (?:save|add|set) it");
+    }
+
     static boolean thanks(String q) {
         return q.matches("^(?:(?:many )?thanks|thank you|cheers|okay thanks|ok thanks|alright thanks|all right thanks)(?:[,. ]+(?:benedict|very much|so much|a lot|that(?:['’]?s| is) all|i['’]?m good))*$");
     }

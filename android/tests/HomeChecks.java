@@ -64,6 +64,23 @@ public final class HomeChecks {
                 .getString("start").equals("2026-01-29T12:00");
         assert CalendarWrite.parse("add to my calendar Catch up with Luisa on February 3 at quarter to seven p.m.",friday)
                 .getString("start").equals("2026-02-03T18:45");
+        JSONObject dinner=CalendarWrite.parse("Could you put dinner with Dad on my calendar for Friday at six p.m. please?",friday);
+        assert dinner.getString("event").equals("dinner with Dad");
+        assert dinner.getString("start").equals("2026-01-23T18:00");
+        assert CalendarWrite.explicitIntent("Can you put a maths test in my calendar for tomorrow");
+        assert CalendarWrite.parse("On Friday at six p.m., put dinner with Dad on my calendar",friday)
+                .getString("event").equals("dinner with Dad");
+        assert CalendarWrite.parse("put dinner with Dad at six p.m. tomorrow",friday)
+                .getString("start").equals("2026-01-17T18:00");
+        assert CalendarWrite.parse("add an event for tomorrow called Dinner with Dad at six p.m.",friday)
+                .getString("start").equals("2026-01-17T18:00");
+        assert CalendarWrite.parse("could you add dinner tonight at seven",friday)
+                .getString("start").equals("2026-01-16T19:00");
+        String change=CalendarWrite.revise(dinner,"actually, make that half past seven p.m. instead");
+        assert CalendarWrite.parse(change,friday).getString("start").equals("2026-01-23T19:30");
+        String moved=CalendarWrite.revise(dinner,"move it to next Saturday");
+        assert CalendarWrite.parse(moved,friday).getString("start").equals("2026-01-17T18:00");
+        assert CalendarWrite.revise(dinner,"what about lunch") == null;
         ZoneId prague=ZoneId.of("Europe/Prague");
         ZonedDateTime fridayNight=friday.atZone(prague);
         LocalTime seven=LocalTime.of(7,0),nine=LocalTime.of(9,0);
