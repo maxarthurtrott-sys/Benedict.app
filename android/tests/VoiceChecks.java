@@ -50,6 +50,13 @@ public final class VoiceChecks {
         assert Assistant.greeting(LocalTime.of(9,0)).equals("Good morning, Max.");
         assert Assistant.greeting(LocalTime.of(19,0)).equals("Good evening, Max.");
         assert Assistant.farewell("Good buy.");
+        assert Conversation.agrees("Okay.");
+        assert Conversation.agrees("yes, please");
+        assert Conversation.agrees("oukey");
+        assert Conversation.agrees("sounds good");
+        assert !Conversation.agrees("okay but make it seven");
+        assert Conversation.request("Could you please put Dinner with Dad on my calendar, please?")
+                .equals("put Dinner with Dad on my calendar");
         assert Conversation.thanks("thanks thats all");
         assert Conversation.thanks("thank you, benedict");
         assert Conversation.close("Thanks, that's all.");

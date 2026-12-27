@@ -380,7 +380,7 @@ public final class VoiceService extends Service {
     }
 
     private boolean handleTimer(String raw) {
-        String q=TimerDuration.normalize(raw);
+        String q=TimerDuration.normalize(Conversation.request(raw));
         if (TimerDuration.cancel(q)) {
             boolean active=alarm>0;
             alarm=timerFollowUntil=0;

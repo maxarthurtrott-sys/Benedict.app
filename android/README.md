@@ -1,6 +1,6 @@
 # Benedict Voice for Android
 
-[Download the signed Android app](https://maxarthurtrott-sys.github.io/Benedict.app/home-benedict.html) · Version 1.7 · 46 MiB · Android 8 or later · ARM64 and ARMv7
+[Download the signed Android app](https://maxarthurtrott-sys.github.io/Benedict.app/home-benedict.html) · Version 1.8 · 46 MiB · Android 8 or later · ARM64 and ARMv7
 
 Benedict Voice can turn a spare Android phone into a bedside speaker and clock. The PC and the Raspberry Pi can both be off. The Home sync feature pairs it with the Benedict web app on your main phone.
 
@@ -41,7 +41,7 @@ Keep an older phone on a ventilated hard surface away from bedding. Use a sound 
 | Say | What happens |
 | --- | --- |
 | “Read my briefing” | A greeting, calendar, school items, tasks and weather. Weekdays can include the school bus, weekends can include BBC headlines, and evenings preview tomorrow. |
-| “Add calendar event cinema tomorrow at seven p.m.” then “Confirm” | Saves a one-hour event to your chosen Android calendar. Say “for 90 minutes” to set the duration. |
+| “Could you put cinema on my calendar for tomorrow at seven p.m.?” then “Okay” | Saves a one-hour event to your chosen Android calendar. Say “for 90 minutes” to set the duration. |
 | “Quiz me on biology” | Makes questions from notes for a matching school item. Say “show answer” and “next card”. |
 | “What are my Teams assignments?” | Reads recently synced assignments when Teams is connected. |
 | “How far is it to Brno?” | Driving distance and estimated time from your saved town. |
@@ -114,6 +114,10 @@ Choose the town under **Weather, web & routes** for [Open-Meteo](https://open-me
 
 For Pardubice transport, choose your departures, home and school stops and walking time. “Town” means Palackého by default. Change it in the Xiaomi’s Pardubice settings or ask for a different named Pardubice stop. The app reads [Transitous](https://transitous.org/sources/), including data from DPMP and [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Service and live estimates depend on coverage.
 
+## Confirm in conversation
+
+When Benedict asks you to review a proposed calendar event, alarm, task or school item, say **“okay,” “yes,” “sounds good,”** or **“confirm.”** To discard it, say **“cancel.”** If a detail is missing, Benedict asks for that detail before it can save the item. For a calendar event awaiting confirmation, you can say **“Actually, make that half past seven p.m.”** to revise it and hear the new time first.
+
 ## Voice and privacy
 
 The English Vosk recognizer listens on the phone. The installed Android speech engine voices replies. If you choose a network voice, reply text can reach that provider. Anyone nearby can ask a question or hear a reply. Switch off the microphone and the spoken routines when you want silence. The Pi integration is optional. Its local connection is unencrypted and intended for a trusted home network.
@@ -122,7 +126,7 @@ The English Vosk recognizer listens on the phone. The installed Android speech e
 
 The installer is signed under `app.benedict.voice`. Android requires the same signing key for updates. Never commit keystores or passwords.
 
-- SHA-256 of APK `89bed76dd2149ee67c6fe79d417002b4321d5022f6616758bc0ba584ef29b329`
+- SHA-256 of APK `fdfc67f7599f4c843a730c01ac938f65fb4422d03a4d8e997af5c98175fd0314`
 - SHA-256 of signing certificate `463f6dcbf628d3d04ed2663b360f36f7dc1e498b07376401fa3bc87616ad55e7`
 
 To build from source on Linux, use Java 21, Python 3, Android SDK Platform 35 and Build Tools 35.0.0. Set `ANDROID_HOME`, `BENEDICT_KEYSTORE` and `BENEDICT_KEYPASS` in the build environment. Use a private single-key PKCS12 keystore with matching key and store passwords. Run `python3 android/build.py` from the repository root. The script downloads and verifies the compiler, libraries and speech model and writes `android/build/Benedict-Voice.apk`. For an x86_64 emulator build set `BENEDICT_ABIS=x86_64`. A build using your own signing key requires a separate install.

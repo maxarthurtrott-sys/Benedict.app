@@ -13,17 +13,58 @@ import java.util.*;
 import java.util.regex.*;
 
 final class CalendarWrite {
-    private static final String PREFIX="^(?:please )?(?:add(?: to (?:my |the )?calendar)?|schedule|put|create) "+
-            "(?:(?:a )?calendar event(?: called)? |an event(?: called)? |event(?: called)? )?";
+    private static final String VERB="(?:add|schedule|put|create|make)";
+    private static final String PREFIX="^"+VERB+" (?:(?:a |an )?(?:calendar )?event(?: called)? )?";
     private static final Pattern COMMAND=Pattern.compile(PREFIX+"(.+?)(?: on| for)? ("+CalendarDates.DATE+
-            ")(?: at (.+?))?(?: for (\\d{1,3}) minutes?)?(?: (?:to|on|in) (?:my |the )?calendar)?$",Pattern.CASE_INSENSITIVE);
-    private static final Pattern TITLE=Pattern.compile(PREFIX+"(.+?)(?: (?:to|on|in) (?:my |the )?calendar)?$",Pattern.CASE_INSENSITIVE);
-    private static final Pattern EXPLICIT=Pattern.compile("^(?:please )?(?:schedule\\b|(?:add|create) (?:(?:a |an )?(?:calendar )?event\\b|to (?:my |the )?calendar\\b))|^(?:please )?(?:add|put|create) .+ (?:to|on|in) (?:my |the )?calendar$",Pattern.CASE_INSENSITIVE);
+            ")(?: at (.+?))?(?: for (\\d{1,3}) minutes?)?$",Pattern.CASE_INSENSITIVE);
+    private static final Pattern TITLE=Pattern.compile(PREFIX+"(.+)$",Pattern.CASE_INSENSITIVE);
+    private static final Pattern EXPLICIT=Pattern.compile("^(?:schedule\\b|(?:add|create|make) (?:(?:a |an )?(?:calendar )?event|to (?:my |the )?calendar)\\b)",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern CALENDAR=Pattern.compile(" (?:to|on|in|into) (?:my |the )?calendar(?:[.!,]+$|(?= |$))",Pattern.CASE_INSENSITIVE);
+    private static final Pattern DATE_FIRST=Pattern.compile("^(?:on |for )?("+CalendarDates.DATE+")"+
+            "(?: at (.+?))?[, ]+("+VERB+" .+)$",Pattern.CASE_INSENSITIVE);
+    private static final Pattern NAMED=Pattern.compile("^(?:add|create|make|schedule) (?:(?:a |an )?(?:calendar )?event) "+
+            "(?:on |for )?("+CalendarDates.DATE+") (?:called|named) (.+)$",Pattern.CASE_INSENSITIVE);
+    private static final Pattern TRAILING_TIME=Pattern.compile("^(.+) at (.+)$",Pattern.CASE_INSENSITIVE);
+    private static final Pattern CHANGE=Pattern.compile("^(?:(?:actually|no)[, ]+)?(?:make|change|move|set) "+
+            "(?:it|that|the time|the date)(?: to| for| at| on)? (.+)$",Pattern.CASE_INSENSITIVE);
+    private static final Pattern CLOCK_START=Pattern.compile("^(?:all day$|noon$|midnight$|(?:half|(?:a )?quarter) (?:past|to) |[0-9]|"+
+            "(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty)\\b)",Pattern.CASE_INSENSITIVE);
 
-    static boolean explicitIntent(String text) { return EXPLICIT.matcher(text).find(); }
+    static boolean explicitIntent(String text) {
+        String q=Conversation.request(text);
+        return EXPLICIT.matcher(q).find() ||
+                (q.matches("(?i)^"+VERB+" .+") && CALENDAR.matcher(q).find()) ||
+                DATE_FIRST.matcher(CALENDAR.matcher(q).replaceFirst("")).matches();
+    }
+
+    static boolean looksLikeTime(String text) { return CLOCK_START.matcher(text).find(); }
+
+    private static String timeSuffix(String time) { return time==null ? "" : " at "+time; }
 
     private static Matcher command(String text) {
-        return COMMAND.matcher(text.replaceFirst("(?i)(?<! at) all day(?=\\s*(?:(?:to|on|in) (?:my |the )?calendar)?$)"," at all day"));
+        String spoken=CALENDAR.matcher(Conversation.request(text)).replaceFirst("").trim();
+        Matcher first=DATE_FIRST.matcher(spoken);
+        if (first.matches()) spoken=first.group(3)+" "+first.group(1)+timeSuffix(first.group(2));
+        else {
+            Matcher named=NAMED.matcher(spoken);
+            if (named.matches()) {
+                Matcher clock=TRAILING_TIME.matcher(named.group(2));
+                if (clock.matches() && looksLikeTime(clock.group(2)))
+                    spoken="add "+clock.group(1)+" "+named.group(1)+timeSuffix(clock.group(2));
+                else spoken="add "+named.group(2)+" "+named.group(1);
+            }
+        }
+        spoken=spoken.replaceFirst("(?i)(?<! at) all day$"," at all day");
+        Matcher match=COMMAND.matcher(spoken);
+        if (match.matches() && match.group(3)==null) {
+            Matcher earlierTime=TRAILING_TIME.matcher(match.group(1));
+            if (earlierTime.matches() && looksLikeTime(earlierTime.group(2))) {
+                String duration=match.group(4)==null?"":" for "+match.group(4)+" minutes";
+                return COMMAND.matcher("add "+earlierTime.group(1)+" "+match.group(2)+timeSuffix(earlierTime.group(2))+duration);
+            }
+        }
+        return match.reset();
     }
 
     static boolean datedIntent(String text) { return command(text).matches(); }
@@ -53,8 +94,23 @@ final class CalendarWrite {
     }
 
     static String titleWithoutDate(String text) {
-        Matcher title=TITLE.matcher(text);
+        Matcher title=TITLE.matcher(CALENDAR.matcher(Conversation.request(text)).replaceFirst("").trim());
         return title.matches() ? title.group(1).trim() : "";
+    }
+
+    static String revise(JSONObject proposal,String text) throws Exception {
+        Matcher change=CHANGE.matcher(text);
+        if (!change.matches()) return null;
+        String detail=change.group(1).replaceFirst("(?i) instead$","").trim();
+        LocalDateTime start=LocalDateTime.parse(proposal.getString("start"));
+        boolean allDay=proposal.getBoolean("allDay");
+        String title=proposal.getString("event");
+        String duration=allDay?"":" for "+proposal.getInt("minutes")+" minutes";
+        if (detail.toLowerCase(Locale.ROOT).matches(CalendarDates.DATE))
+            return "add "+title+" "+detail+" at "+(allDay?"all day":start.toLocalTime().toString())+duration;
+        if (looksLikeTime(detail))
+            return "add "+title+" "+start.toLocalDate()+" at "+detail+(detail.equalsIgnoreCase("all day")?"":duration);
+        return null;
     }
 
     private static final DateTimeFormatter SPOKEN=DateTimeFormatter.ofPattern("EEEE d MMMM 'at' h:mm a",Locale.UK);
@@ -67,7 +123,17 @@ final class CalendarWrite {
         if (title.length()>160) throw new IllegalArgumentException("Please keep the event title under 160 characters.");
         boolean allDay=match.group(3)==null || match.group(3).equalsIgnoreCase("all day");
         LocalDateTime start=date.atStartOfDay();
-        if (!allDay) start=date.atTime(time(match.group(3)));
+        if (!allDay) {
+            String clock=match.group(3), spokenDate=match.group(2).toLowerCase(Locale.ROOT);
+            LocalTime chosen;
+            try { chosen=time(clock); }
+            catch (IllegalArgumentException ambiguous) {
+                if (ambiguous.getMessage()==null || !ambiguous.getMessage().contains("say a.m. or p.m.") ||
+                        !spokenDate.matches("tonight|this (?:morning|afternoon|evening)")) throw ambiguous;
+                chosen=time(clock+(spokenDate.equals("this morning")?" am":" pm"));
+            }
+            start=date.atTime(chosen);
+        }
         int minutes=match.group(4)==null ? 60 : Integer.parseInt(match.group(4));
         if (minutes==0 || allDay && match.group(4)!=null)
             throw new IllegalArgumentException("Choose a timed event with a duration from 1 to 999 minutes.");
@@ -80,6 +146,8 @@ final class CalendarWrite {
 
     static LocalTime time(String input) {
         String value=input.toLowerCase(Locale.ROOT).replace(".","").trim().replaceAll("([ap])\\s+m$","$1m");
+        value=value.replaceFirst(" in (?:the )?morning$"," am")
+                .replaceFirst(" in (?:the )?(?:afternoon|evening)$"," pm");
         if (value.equals("noon")) return LocalTime.NOON;
         if (value.equals("midnight")) return LocalTime.MIDNIGHT;
         Matcher parts=Pattern.compile("^(.+?)(?:\\s*(am|pm))?$").matcher(value);

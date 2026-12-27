@@ -385,7 +385,8 @@ final class Assistant {
         String date=CalendarWrite.datePart(command);
         if (date.isEmpty()) {
             String title=CalendarWrite.titleWithoutDate(command);
-            if (title.isEmpty()) return "What would you like to add to your calendar?";
+            if (title.isEmpty() || title.matches("(?i)something|that|it|(?:(?:a|an) )?(?:calendar )?event"))
+                return askFor("eventTitle","","What would you like to put on your calendar, Max?");
             if (title.length()>160) return "Please keep the event title under 160 characters.";
             return askFor("eventDate",title,"Which date should I use for "+title+"?");
         }
@@ -400,7 +401,7 @@ final class Assistant {
             if (!CalendarWrite.writable(app).containsKey(id)) return "Please choose a writable calendar in Benedict Settings first.";
             expires=Instant.now().plusSeconds(45);
             draft=proposal.put("calendarId",id);
-            return "Shall I add "+proposal.getString("event")+" on "+proposal.getString("label")+"? Please confirm or cancel.";
+            return "Shall I add "+proposal.getString("event")+" on "+proposal.getString("label")+"? You can say okay to save it.";
         } catch (IllegalArgumentException | DateTimeException invalid) {
             if (invalid.getMessage()!=null && invalid.getMessage().contains("say a.m. or p.m."))
                 return askFor("eventPeriod",command,"Did you mean a.m. or p.m.?");
@@ -420,7 +421,12 @@ final class Assistant {
     }
 
     private String followup(JSONObject pending,String spoken,String q) throws Exception {
-        if (pending==null || !pending.has("question") || expires.isBefore(Instant.now())) return null;
+        if (pending==null || expires.isBefore(Instant.now())) return null;
+        if (pending.has("calendarId") && pending.has("event")) {
+            String revision=CalendarWrite.revise(pending,spoken);
+            if (revision!=null) return calendarProposal(revision);
+        }
+        if (!pending.has("question")) return null;
         if (pending.has("alarmPeriod") && q.replaceAll("[. ]","").matches("am|pm"))
             return answer(MorningAlarm.withPeriod(pending.getString("alarmPeriod"),q.replaceAll("[. ]","")));
         if (pending.has("alarmTime") && q.matches("(?:(?:today|tomorrow) )?(?:at )?(?:[0-9].*|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|half|quarter|noon|midnight)\\b.*)"))
@@ -439,6 +445,9 @@ final class Assistant {
                 return "That month does not have that date. Which month did you mean?";
             }
         }
+        if (pending.has("eventTitle") && q.matches(".+[a-z0-9].*") &&
+                !q.matches("^(?:what|when|where|who|why|how|tell me|read|stop|start|set|sync|turn|add|put|schedule|make|create)\\b.*"))
+            return calendarProposal("add "+spoken);
         if (pending.has("eventDate")) {
             String date=spoken.replaceFirst("(?i)^(?:on|for) ","").replaceFirst("^(?=\\d{1,2}(?: |$))","the ");
             String command="add "+pending.getString("eventDate")+" "+date;
@@ -465,7 +474,7 @@ final class Assistant {
         }
         if (pending.has("eventTime") || pending.has("eventPeriod")) {
             String time=spoken.replaceFirst("(?i)^at ","");
-            if (time.toLowerCase(Locale.ROOT).matches("all day|noon|midnight|(?:(?:half|a quarter|quarter) (?:past|to) |\\d|one\\b|two\\b|three\\b|four\\b|five\\b|six\\b|seven\\b|eight\\b|nine\\b|ten\\b|eleven\\b|twelve\\b|twenty\\b).*$"))
+            if (CalendarWrite.looksLikeTime(time))
                 return calendarProposal(CalendarWrite.replaceTime(pending.optString("eventTime",pending.optString("eventPeriod")),time));
         }
         return null;
@@ -473,7 +482,7 @@ final class Assistant {
 
     String answer(String phrase) throws Exception {
         linkUrl=linkTitle="";
-        String spoken=phrase.trim().replaceFirst("(?i)^please[, ]+","").replaceFirst("[?!]+$","");
+        String spoken=Conversation.request(phrase);
         String q=spoken.toLowerCase(Locale.ENGLISH).replaceAll("[.?!]+$","");
         if (farewell(q)) { draft=null; return "Goodbye, Max."; }
         if (Conversation.close(q)) {
@@ -503,11 +512,13 @@ final class Assistant {
         if (studyReply!=null) return studyReply;
         Matcher quiz=Pattern.compile("^(?:quiz me|make (?:me )?(?:some )?flashcards|start (?:a )?quiz)(?: (?:on|for|about) (.+))?$").matcher(q);
         if (quiz.matches()) return quiz(quiz.group(1)==null?"":quiz.group(1));
-        if (q.matches("confirm|yes|save|cancel|no|never mind")) {
+        boolean agreement=Conversation.agrees(q);
+        if (agreement || Conversation.declines(q) || q.matches("confirm|save")) {
             JSONObject proposal = draft;
             draft = null;
-            if (proposal==null || expires.isBefore(Instant.now())) return "Nothing is waiting for confirmation.";
-            if (q.matches("cancel|no|never mind")) return "Cancelled.";
+            if (proposal==null || expires.isBefore(Instant.now()))
+                return agreement ? "Of course, Max." : "Nothing is waiting for confirmation.";
+            if (Conversation.declines(q)) return "Cancelled.";
             if (proposal.has("question")) {
                 draft=proposal;
                 return proposal.getString("question");
@@ -627,7 +638,7 @@ final class Assistant {
                     .put(school?"title":"text",title).put(school?"date":"due",due);
             return "Save "+title+(date==null?"":" for "+date)+"? Say confirm or cancel.";
         }
-        if (q.startsWith("add ")) return calendarProposal(spoken);
+        if (q.startsWith("add ") || q.startsWith("put ") && CalendarWrite.datedIntent(spoken)) return calendarProposal(spoken);
         if (q.matches(".*\\b(briefing|brief me|start my day)\\b.*"))
             return briefing(q.contains("evening")?"evening":"");
         Matcher search=Pattern.compile("^(?:search(?: the web)?(?: for)?|look up|find online) (.+)$").matcher(q);
@@ -672,7 +683,7 @@ final class Assistant {
             return upcoming.isEmpty()?"No matching Teams assignments.":String.join(" ",upcoming);
         }
         if (q.matches(".*\\b(calendar|next event|schedule|agenda|what.s next|what is next|what am i doing|what do i have|what have i got)\\b.*") ||
-                q.matches("^what(?:'s| is) on .+") && CalendarDates.hasRequestedDate(q))
+                q.matches(".*\\b(?:what(?:'s| is) on|do i have (?:anything|plans|something))\\b.*") && CalendarDates.hasRequestedDate(q))
             return readCalendar(q);
         boolean school = q.matches(".*\\b(school|study|homework|tests?|exams?|assignments?|due)\\b.*");
         if (school || q.matches(".*\\b(tasks?|to do list)\\b.*")) {
