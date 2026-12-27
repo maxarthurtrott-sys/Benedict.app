@@ -330,8 +330,9 @@ public final class MainActivity extends Activity {
         routineTime("Study reminder","studyAt","17:00");
         switcher("Preview tomorrow in the evening","evening",false);
         routineTime("Evening briefing","eveningAt","20:00");
-        section("Morning alarm","The wake alarm uses the weekday and weekend morning times above. If you also enable the briefing, Benedict can read it after the alarm stops while the app is open or listening.");
+        section("Morning alarm","The recurring alarm uses the weekday and weekend morning times above. Benedict can read your briefing after you dismiss any wake alarm while the app is open or listening.");
         switcher("Ring a wake alarm at morning time","wakeAlarm",false);
+        switcher("Read briefing after dismissing an alarm","briefAfterAlarm",true);
         if (!MorningAlarm.allowed(this))
             button(body,"Allow exact alarms",8,true,this::openAlarmPermission);
         if (!MorningAlarm.noticesAllowed(this))
@@ -376,7 +377,8 @@ public final class MainActivity extends Activity {
                         prefs.edit().putInt("walk",picker.getValue()).apply(); options();
                     }).setNegativeButton("Cancel",null).show();
         });
-        section("Raspberry Pi · optional","Unmatched questions can go to Ollama on a trusted private network. Text travels unencrypted on your LAN. Never expose port 11434 to the internet.");
+        section("Raspberry Pi · optional","Ollama can interpret calendar, timer and alarm requests. It sends recognized text unencrypted on your trusted home network. Enter the Pi’s private IPv4 address and the name from ollama list. Local Ollama uses no API key.");
+        button(body,"Local Ollama setup guide",6,true,()->open("https://github.com/maxarthurtrott-sys/Benedict.app/blob/main/android/README.md#connect-ollama-on-a-raspberry-pi"));
         EditText host=field(body,"Private IPv4 address",prefs.getString("pi",""),13);
         EditText model=field(body,"Installed model",prefs.getString("model",""),8);
         TextView state=label(body,prefs.contains("pi")?"Connected to "+prefs.getString("model",""):"Off",13,MINT,10);

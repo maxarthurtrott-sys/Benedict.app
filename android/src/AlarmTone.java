@@ -14,7 +14,7 @@ public final class AlarmTone extends Service {
     private final Handler ui=new Handler(Looper.getMainLooper());
     private ToneGenerator tone;
     private PowerManager.WakeLock awake;
-    private boolean briefing;
+    private boolean isTest;
 
     private final Runnable beep=new Runnable() {
         @Override public void run() {
@@ -31,12 +31,12 @@ public final class AlarmTone extends Service {
 
     @Override public int onStartCommand(Intent intent,int flags,int id) {
         if (intent==null || MorningAlarm.DISMISS.equals(intent.getAction())) {
-            finish(intent!=null && intent.getBooleanExtra("quiet",false));
+            finish(intent!=null,intent!=null && intent.getBooleanExtra("quiet",false));
             return START_NOT_STICKY;
         }
         if (ringing) return START_NOT_STICKY;
         boolean test=MorningAlarm.TEST.equals(intent.getAction());
-        briefing=intent.getBooleanExtra("morning",false);
+        isTest=test;
         NotificationManager notices=getSystemService(NotificationManager.class);
         NotificationChannel channel=new NotificationChannel("wake_alarm","Wake alarm",NotificationManager.IMPORTANCE_HIGH);
         channel.setSound(null,null);
@@ -56,8 +56,8 @@ public final class AlarmTone extends Service {
             ringing=true;
             signal(false,false);
             ui.post(beep);
-            ui.postDelayed(()->finish(false),test?5000:120000);
-        } catch (RuntimeException unavailable) { finish(false); }
+            ui.postDelayed(()->finish(false,false),test?5000:120000);
+        } catch (RuntimeException unavailable) { finish(false,false); }
         return START_NOT_STICKY;
     }
 
@@ -67,13 +67,18 @@ public final class AlarmTone extends Service {
                 getPackageName()+".INTERNAL_ALARM");
     }
 
-    private void finish(boolean quiet) {
+    private void finish(boolean dismissed,boolean quiet) {
         boolean wasRinging=ringing;
-        boolean readBriefing=wasRinging && briefing && !quiet;
+        boolean readBriefing=briefAfterDismiss(wasRinging,dismissed,isTest,
+                getSharedPreferences("benedict",MODE_PRIVATE).getBoolean("briefAfterAlarm",true));
         stopTone();
         signal(readBriefing,wasRinging && quiet);
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
+    }
+
+    static boolean briefAfterDismiss(boolean ringing,boolean dismissed,boolean test,boolean enabled) {
+        return ringing && dismissed && !test && enabled;
     }
 
     private void stopTone() {
