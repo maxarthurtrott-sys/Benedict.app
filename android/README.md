@@ -1,6 +1,6 @@
 # Benedict Voice for Android
 
-[Download the signed Android app](https://maxarthurtrott-sys.github.io/Benedict.app/home-benedict.html) · Version 1.9 · 46 MiB · Android 8 or later · ARM64 and ARMv7
+[Download the signed Android app](https://maxarthurtrott-sys.github.io/Benedict.app/home-benedict.html) · Version 1.9.1 · 46 MiB · Android 8 or later · ARM64 and ARMv7
 
 Benedict Voice can turn a spare Android phone into a bedside speaker and clock. The PC and the Raspberry Pi can both be off. The Home sync feature pairs it with the Benedict web app on your main phone.
 
@@ -75,6 +75,8 @@ In **Settings → Spoken routines**, choose separate morning times for weekdays 
 
 In **Settings → Morning alarm**, allow exact alarms and notifications if Android asks. Enable the recurring alarm or ask for a one-time alarm. Check **Show next alarm** after scheduling. Use **Test alarm sound** with your Bluetooth speaker connected. The test uses Android’s alarm volume and audio routing, which can differ from spoken replies.
 
+If Benedict asks whether a time is a.m. or p.m., you can say **“p.m.”**, **“in the morning”**, or **“in the evening.”** It keeps the date and clock time and reads back the result. If Benedict already read the time back, say **“Actually, in the morning”** before confirming to correct the alarm.
+
 Leave the Xiaomi on. With **Start listening** already active, say any word in a gap between beeps, or tap **Stop alarm** in the notification. After you dismiss a wake alarm, Benedict starts your briefing if the app is open or listening. Switch off **Read briefing after dismissing an alarm** in **Settings → Morning alarm** for a quiet dismissal. The test sound and unattended timeouts do not start a briefing.
 
 ## Connect your main phone
@@ -134,7 +136,7 @@ The English Vosk recognizer listens on the phone. The installed Android speech e
 
 The installer is signed under `app.benedict.voice`. Android requires the same signing key for updates. Never commit keystores or passwords.
 
-- SHA-256 of APK `18e03b2d2d0db4b1b8142edb66a1d1a961f2cfc42917b0e85f4cabb1be9d0c09`
+- SHA-256 of APK `bf3e33bdc83245482a58b0b2012a2d57c68e754e158f396b18dd0a758b278ad6`
 - SHA-256 of signing certificate `463f6dcbf628d3d04ed2663b360f36f7dc1e498b07376401fa3bc87616ad55e7`
 
 To build from source on Linux, use Java 21, Python 3, Android SDK Platform 35 and Build Tools 35.0.0. Set `ANDROID_HOME`, `BENEDICT_KEYSTORE` and `BENEDICT_KEYPASS` in the build environment. Use a private single-key PKCS12 keystore with matching key and store passwords. Run `python3 android/build.py` from the repository root. The script downloads and verifies the compiler, libraries and speech model and writes `android/build/Benedict-Voice.apk`. For an x86_64 emulator build set `BENEDICT_ABIS=x86_64`. A build using your own signing key requires a separate install.

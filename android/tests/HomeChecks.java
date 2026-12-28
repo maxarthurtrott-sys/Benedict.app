@@ -105,6 +105,27 @@ public final class HomeChecks {
         assert repeats.getString("alarmKey").equals("weekendAt") && repeats.getString("alarmTime").equals("07:00");
         assert MorningAlarm.needsPeriod("wake me tomorrow at eight");
         assert MorningAlarm.withPeriod("wake me tomorrow at eight","am").equals("wake me tomorrow at eight am");
+        assert ClockPeriod.reply("PM").equals("pm");
+        assert ClockPeriod.reply("P.M., please.").equals("pm");
+        assert ClockPeriod.reply("p m").equals("pm");
+        assert ClockPeriod.reply("pee em").equals("pm");
+        assert ClockPeriod.reply("In the morning").equals("am");
+        assert ClockPeriod.reply("Actually, in the morning instead.").equals("am");
+        assert ClockPeriod.reply("I meant in the afternoon").equals("pm");
+        assert ClockPeriod.reply("at night").equals("pm");
+        assert ClockPeriod.reply("morning or evening").isEmpty();
+        assert ClockPeriod.reply("six p.m.").isEmpty();
+        assert ClockPeriod.replyDelayMillis(true)<ClockPeriod.replyDelayMillis(false);
+        assert CalendarWrite.time("seven in the morning").equals(LocalTime.of(7,0));
+        assert CalendarWrite.time("7pm").equals(LocalTime.of(19,0));
+        assert CalendarWrite.time("seven at night").equals(LocalTime.of(19,0));
+        String revised=MorningAlarm.withPeriod("wake me tomorrow at seven pm",ClockPeriod.reply("in the morning"));
+        assert revised.equals("wake me tomorrow at seven am") : revised;
+        JSONObject corrected=new JSONObject();
+        assert MorningAlarm.plan(revised,fridayNight,corrected).contains("Saturday 17 January at 7:00 am");
+        assert corrected.getLong("alarmAt")==saturdayNine.minusHours(2).toInstant().toEpochMilli();
+        assert MorningAlarm.withPeriod("set an alarm for seven in the morning tomorrow","pm")
+                .equals("set an alarm for seven pm tomorrow");
         ZonedDateTime sundayNight=saturdayNine.plusDays(1).withHour(21);
         long monday=LocalDate.of(2026,1,19).atTime(seven).atZone(prague).toInstant().toEpochMilli();
         assert MorningAlarm.next(sundayNight,true,seven,nine,0).at==monday;
