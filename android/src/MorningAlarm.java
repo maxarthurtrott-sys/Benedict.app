@@ -121,8 +121,14 @@ public final class MorningAlarm extends BroadcastReceiver {
     }
 
     static String withPeriod(String command,String period) {
-        Matcher day=DAY.matcher(command);
-        return day.matches() ? day.group(1)+" "+period+" "+day.group(2) : command+" "+period;
+        Matcher alarm=ALARM.matcher(command);
+        if (!alarm.matches()) return command;
+        String value=alarm.group(2);
+        String[] parts=alarmParts(value);
+        String clock=ClockPeriod.replace(parts[0],period);
+        String prefix=command.substring(0,alarm.start(2));
+        if (DAY_FIRST.matcher(value).matches()) return prefix+parts[1]+" at "+clock;
+        return prefix+clock+(parts[1].isEmpty()?"":" "+parts[1]);
     }
 
     private static String[] alarmParts(String value) {
@@ -150,13 +156,13 @@ public final class MorningAlarm extends BroadcastReceiver {
         }
         if (cadence!=null && day.isEmpty()) {
             String key=cadence.equals("weekend")?"weekendAt":"at";
-            proposal.put("alarm","recurring").put("alarmKey",key).put("alarmTime",time.toString());
+            proposal.put("alarm","recurring").put("alarmRequest",q).put("alarmKey",key).put("alarmTime",time.toString());
             return "Set your "+(key.equals("weekendAt")?"weekend":"weekday")+" alarm to "+time.format(
                     java.time.format.DateTimeFormatter.ofPattern("h:mm a",java.util.Locale.UK))+"? Please confirm or cancel.";
         }
         try {
             ZonedDateTime at=once(now,time,day);
-            proposal.put("alarm","once").put("alarmAt",at.toInstant().toEpochMilli());
+            proposal.put("alarm","once").put("alarmRequest",q).put("alarmAt",at.toInstant().toEpochMilli());
             return "Set an alarm for "+at.format(DATE_AND_TIME)+"? Please confirm or cancel, Max.";
         } catch (DateTimeException past) { return past.getMessage(); }
     }

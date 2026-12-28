@@ -504,7 +504,7 @@ public final class VoiceService extends Service {
 
     private void finish(int id,boolean follow) {
         if (id!=turn) return;
-        resumeAfter=SystemClock.elapsedRealtime()+380;
+        resumeAfter=SystemClock.elapsedRealtime()+ClockPeriod.replyDelayMillis(follow && assistant.waitingForClockPeriod());
         long window=assistant.study.active() ? 45_000 : FOLLOW_WINDOW;
         followUntil=follow && listening ? resumeAfter+window : 0;
         speaking=paused=false;

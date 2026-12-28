@@ -405,7 +405,7 @@ final class Assistant {
             return "Shall I add "+proposal.getString("event")+" on "+proposal.getString("label")+"? You can say okay to save it.";
         } catch (IllegalArgumentException | DateTimeException invalid) {
             if (invalid.getMessage()!=null && invalid.getMessage().contains("say a.m. or p.m."))
-                return askFor("eventPeriod",command,"Did you mean a.m. or p.m.?");
+                return askFor("eventPeriod",command,"Did you mean a.m. or p.m., Max?");
             return "I could not use that date and time. Could you give me a future date and a clear time?";
         }
     }
@@ -467,8 +467,18 @@ final class Assistant {
         }
     }
 
+    boolean waitingForClockPeriod() {
+        JSONObject pending=draft;
+        return pending!=null && (pending.has("alarmPeriod") || pending.has("eventPeriod"));
+    }
+
     private String followup(JSONObject pending,String spoken,String q) throws Exception {
         if (pending==null || expires.isBefore(Instant.now())) return null;
+        String period=ClockPeriod.reply(spoken);
+        if (!period.isEmpty() && (pending.has("alarmPeriod") || pending.has("alarmRequest"))) {
+            String request=pending.optString("alarmPeriod",pending.optString("alarmRequest"));
+            return answer(MorningAlarm.withPeriod(request,period));
+        }
         if (pending.has("calendarId") && pending.has("event")) {
             String revision=CalendarWrite.revise(pending,spoken);
             if (revision!=null) return calendarProposal(revision);
@@ -476,8 +486,6 @@ final class Assistant {
         if (!pending.has("question")) return null;
         if (pending.has("timerLength") && TimerDuration.millis(q)>0) return timerProposal(q);
         if (pending.has("calendarReadDate") && CalendarDates.hasRequestedDate(q)) return readCalendar(q);
-        if (pending.has("alarmPeriod") && q.replaceAll("[. ]","").matches("am|pm"))
-            return answer(MorningAlarm.withPeriod(pending.getString("alarmPeriod"),q.replaceAll("[. ]","")));
         if (pending.has("alarmTime") && q.matches("(?:(?:today|tomorrow) )?(?:at )?(?:[0-9].*|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|half|quarter|noon|midnight)\\b.*)"))
             return answer(pending.getString("alarmTime")+q.replaceFirst("^at ",""));
         if (pending.has("schoolDate")) {
@@ -517,12 +525,10 @@ final class Assistant {
                 return askFor(field,pending.getString(field),"That month does not have that date. Which month did you mean?");
             }
         }
-        if (pending.has("eventPeriod")) {
-            String period=q.replaceAll("[. ]","");
-            if (period.equals("am") || period.equals("pm")) {
-                String command=pending.getString("eventPeriod");
-                return calendarProposal(CalendarWrite.replaceTime(command,CalendarWrite.timePart(command)+" "+period));
-            }
+        if (pending.has("eventPeriod") && !period.isEmpty()) {
+            String command=pending.getString("eventPeriod");
+            String time=ClockPeriod.replace(CalendarWrite.timePart(command),period);
+            return calendarProposal(CalendarWrite.replaceTime(command,time));
         }
         if (pending.has("eventTime") || pending.has("eventPeriod")) {
             String time=spoken.replaceFirst("(?i)^at ","");
@@ -622,7 +628,7 @@ final class Assistant {
             return askFor("alarmTime",prefix,"What time would you like the alarm, Max?");
         }
         if (MorningAlarm.needsPeriod(q))
-            return askFor("alarmPeriod",q,"Did you mean a.m. or p.m.?");
+            return askFor("alarmPeriod",q,"Did you mean a.m. or p.m., Max?");
         JSONObject alarmProposal=new JSONObject();
         String wake=MorningAlarm.command(app,q,alarmProposal);
         if (wake!=null) {

@@ -145,9 +145,7 @@ final class CalendarWrite {
     }
 
     static LocalTime time(String input) {
-        String value=input.toLowerCase(Locale.ROOT).replace(".","").trim().replaceAll("([ap])\\s+m$","$1m");
-        value=value.replaceFirst(" in (?:the )?morning$"," am")
-                .replaceFirst(" in (?:the )?(?:afternoon|evening)$"," pm");
+        String value=ClockPeriod.normalizeTime(input);
         if (value.equals("noon")) return LocalTime.NOON;
         if (value.equals("midnight")) return LocalTime.MIDNIGHT;
         Matcher parts=Pattern.compile("^(.+?)(?:\\s*(am|pm))?$").matcher(value);
